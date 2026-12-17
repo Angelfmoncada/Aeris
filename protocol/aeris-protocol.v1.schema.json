@@ -1,0 +1,622 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:aeris:protocol:v1",
+  "title": "Aeris Protocol v1",
+  "description": "Contract between Aeris Engine (server) and its clients (Aeris Host in Aeris Desktop, control clients such as the MCP bridge). Transport: WebSocket on loopback at /aeris/v1. Text frames carry JSON-RPC 2.0 messages; binary frames carry media (see x-media).",
+  "x-version": 1,
+  "x-endpoint": "ws://127.0.0.1:{port}/aeris/v1",
+  "x-media": {
+    "layout": "magic 'AM' (2 bytes) | version u8 = 1 | kind u8 | header_len u32 big-endian | JSON header (UTF-8) | payload",
+    "kinds": {
+      "1": {"name": "screen_frame", "direction": "host-to-engine", "header": "#/$defs/FrameHeader"},
+      "2": {"name": "audio_in", "direction": "host-to-engine", "header": "#/$defs/AudioInHeader"},
+      "3": {"name": "audio_out", "direction": "engine-to-host", "header": "#/$defs/AudioOutHeader"}
+    },
+    "max_header_bytes": 16384,
+    "max_frame_bytes": 16777216
+  },
+  "x-error-codes": {
+    "-32700": "parse_error",
+    "-32600": "invalid_request",
+    "-32601": "method_not_found",
+    "-32602": "invalid_params",
+    "-32603": "internal_error",
+    "-32001": "unauthorized",
+    "-32002": "forbidden_for_role",
+    "-32003": "busy",
+    "-32004": "not_found",
+    "-32005": "safety_blocked",
+    "-32006": "timeout",
+    "-32007": "cancelled",
+    "-32008": "unavailable"
+  },
+  "x-methods": {
+    "auth.challenge": {"from": "engine", "kind": "notification", "params": "#/$defs/AuthChallenge"},
+    "session.hello": {"from": "client", "kind": "request", "roles": ["host", "control"], "params": "#/$defs/SessionHelloParams", "result": "#/$defs/SessionHelloResult"},
+    "task.start": {"from": "client", "kind": "request", "roles": ["host", "control"], "params": "#/$defs/TaskStartParams", "result": "#/$defs/TaskRef"},
+    "task.cancel": {"from": "client", "kind": "request", "roles": ["host", "control"], "params": "#/$defs/TaskCancelParams", "result": "#/$defs/OkResult"},
+    "task.pause": {"from": "client", "kind": "request", "roles": ["host"], "params": "#/$defs/TaskRef", "result": "#/$defs/OkResult"},
+    "task.resume": {"from": "client", "kind": "request", "roles": ["host"], "params": "#/$defs/TaskRef", "result": "#/$defs/OkResult"},
+    "task.get": {"from": "client", "kind": "request", "roles": ["host", "control"], "params": "#/$defs/TaskRef", "result": "#/$defs/TaskSummary"},
+    "task.list": {"from": "client", "kind": "request", "roles": ["host", "control"], "params": "#/$defs/ListParams", "result": "#/$defs/TaskList"},
+    "plan.approve": {"from": "client", "kind": "request", "roles": ["host"], "params": "#/$defs/PlanApproveParams", "result": "#/$defs/TaskRef"},
+    "screen.describe": {"from": "client", "kind": "request", "roles": ["host", "control"], "params": "#/$defs/DescribeParams", "result": "#/$defs/DescribeResult"},
+    "voice.start": {"from": "client", "kind": "request", "roles": ["host"], "params": "#/$defs/VoiceStartParams", "result": "#/$defs/VoiceStream"},
+    "voice.stop": {"from": "client", "kind": "request", "roles": ["host"], "params": "#/$defs/VoiceStopParams", "result": "#/$defs/OkResult"},
+    "settings.get": {"from": "client", "kind": "request", "roles": ["host"], "params": "#/$defs/Empty", "result": "#/$defs/SettingsDoc"},
+    "settings.update": {"from": "client", "kind": "request", "roles": ["host"], "params": "#/$defs/SettingsPatch", "result": "#/$defs/SettingsDoc"},
+    "secrets.set": {"from": "client", "kind": "request", "roles": ["host"], "params": "#/$defs/SecretSetParams", "result": "#/$defs/SecretStatus"},
+    "secrets.delete": {"from": "client", "kind": "request", "roles": ["host"], "params": "#/$defs/SecretRef", "result": "#/$defs/SecretStatus"},
+    "secrets.status": {"from": "client", "kind": "request", "roles": ["host"], "params": "#/$defs/Empty", "result": "#/$defs/SecretStatusList"},
+    "models.list": {"from": "client", "kind": "request", "roles": ["host"], "params": "#/$defs/ModelsListParams", "result": "#/$defs/ModelsList"},
+    "history.list": {"from": "client", "kind": "request", "roles": ["host"], "params": "#/$defs/ListParams", "result": "#/$defs/TaskList"},
+    "history.clear": {"from": "client", "kind": "request", "roles": ["host"], "params": "#/$defs/Empty", "result": "#/$defs/CountResult"},
+    "telemetry.summary": {"from": "client", "kind": "request", "roles": ["host", "control"], "params": "#/$defs/Empty", "result": "#/$defs/TelemetrySummary"},
+    "session.status": {"from": "client", "kind": "request", "roles": ["host", "control"], "params": "#/$defs/Empty", "result": "#/$defs/SessionStatus"},
+    "screen.capture": {"from": "client", "kind": "request", "roles": ["control"], "params": "#/$defs/ScreenCaptureParams", "result": "#/$defs/ScreenCaptureResult"},
+    "screen.elements": {"from": "client", "kind": "request", "roles": ["control"], "params": "#/$defs/ObserveElementsParams", "result": "#/$defs/ElementSnapshot"},
+    "action.execute": {"from": "client", "kind": "request", "roles": ["control"], "params": "#/$defs/ActionExecuteParams", "result": "#/$defs/ActionExecuteResult"},
+    "host.state": {"from": "client", "kind": "notification", "roles": ["host"], "params": "#/$defs/HostState"},
+    "user.interrupt": {"from": "client", "kind": "notification", "roles": ["host"], "params": "#/$defs/UserInterrupt"},
+    "observe.frame": {"from": "engine", "kind": "request", "params": "#/$defs/ObserveFrameParams", "result": "#/$defs/FrameRef"},
+    "observe.elements": {"from": "engine", "kind": "request", "params": "#/$defs/ObserveElementsParams", "result": "#/$defs/ElementSnapshot"},
+    "observe.settle": {"from": "engine", "kind": "request", "params": "#/$defs/ObserveSettleParams", "result": "#/$defs/SettleResult"},
+    "apps.list": {"from": "engine", "kind": "request", "params": "#/$defs/Empty", "result": "#/$defs/WindowList"},
+    "act.execute": {"from": "engine", "kind": "request", "params": "#/$defs/ActRequest", "result": "#/$defs/ActResult"},
+    "ui.confirm": {"from": "engine", "kind": "request", "params": "#/$defs/UiConfirmParams", "result": "#/$defs/UiConfirmResult"},
+    "ui.request_control": {"from": "engine", "kind": "request", "params": "#/$defs/UiRequestControlParams", "result": "#/$defs/UiRequestControlResult"},
+    "speech.native": {"from": "engine", "kind": "request", "params": "#/$defs/SpeechNativeParams", "result": "#/$defs/OkResult"},
+    "ui.point": {"from": "engine", "kind": "notification", "params": "#/$defs/UiPoint"},
+    "ui.clear": {"from": "engine", "kind": "notification", "params": "#/$defs/Empty"},
+    "agent.status": {"from": "engine", "kind": "notification", "params": "#/$defs/AgentStatus"},
+    "task.updated": {"from": "engine", "kind": "notification", "params": "#/$defs/TaskSummary"},
+    "task.step": {"from": "engine", "kind": "notification", "params": "#/$defs/TaskStep"},
+    "say": {"from": "engine", "kind": "notification", "params": "#/$defs/Say"},
+    "transcript": {"from": "engine", "kind": "notification", "params": "#/$defs/Transcript"},
+    "audio.stop": {"from": "engine", "kind": "notification", "params": "#/$defs/AudioStop"},
+    "engine.error": {"from": "engine", "kind": "notification", "params": "#/$defs/EngineError"}
+  },
+  "oneOf": [
+    {"$ref": "#/$defs/RpcRequest"},
+    {"$ref": "#/$defs/RpcNotification"},
+    {"$ref": "#/$defs/RpcResult"},
+    {"$ref": "#/$defs/RpcError"}
+  ],
+  "$defs": {
+    "RpcId": {"oneOf": [{"type": "string", "minLength": 1, "maxLength": 64}, {"type": "integer", "minimum": 0}]},
+    "RpcRequest": {
+      "type": "object", "additionalProperties": false,
+      "required": ["jsonrpc", "id", "method", "params"],
+      "properties": {"jsonrpc": {"const": "2.0"}, "id": {"$ref": "#/$defs/RpcId"}, "method": {"type": "string", "pattern": "^[a-z_]+(\\.[a-z_]+)*$"}, "params": {"type": "object"}}
+    },
+    "RpcNotification": {
+      "type": "object", "additionalProperties": false,
+      "required": ["jsonrpc", "method", "params"],
+      "properties": {"jsonrpc": {"const": "2.0"}, "method": {"type": "string", "pattern": "^[a-z_]+(\\.[a-z_]+)*$"}, "params": {"type": "object"}}
+    },
+    "RpcResult": {
+      "type": "object", "additionalProperties": false,
+      "required": ["jsonrpc", "id", "result"],
+      "properties": {"jsonrpc": {"const": "2.0"}, "id": {"$ref": "#/$defs/RpcId"}, "result": {}}
+    },
+    "RpcError": {
+      "type": "object", "additionalProperties": false,
+      "required": ["jsonrpc", "id", "error"],
+      "properties": {
+        "jsonrpc": {"const": "2.0"},
+        "id": {"oneOf": [{"$ref": "#/$defs/RpcId"}, {"type": "null"}]},
+        "error": {
+          "type": "object", "additionalProperties": false, "required": ["code", "message"],
+          "properties": {"code": {"type": "integer"}, "message": {"type": "string", "maxLength": 2000}, "data": {"type": "object"}}
+        }
+      }
+    },
+
+    "Empty": {"type": "object", "additionalProperties": false, "properties": {}},
+    "OkResult": {"type": "object", "additionalProperties": false, "required": ["ok"], "properties": {"ok": {"type": "boolean"}, "detail": {"type": "string", "maxLength": 500}}},
+    "CountResult": {"type": "object", "additionalProperties": false, "required": ["count"], "properties": {"count": {"type": "integer", "minimum": 0}}},
+    "Hex64": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "Mode": {"enum": ["guide", "preview", "background", "control"]},
+    "Platform": {"enum": ["windows", "macos", "linux"]},
+    "RiskLevel": {"enum": ["safe", "low", "medium", "high", "critical"]},
+    "Phase": {"enum": ["observe", "understand", "plan", "validate", "execute", "verify", "replan", "complete"]},
+    "TaskStateName": {"enum": ["queued", "running", "waiting_user", "paused", "completed", "failed", "cancelled"]},
+    "Rect": {
+      "type": "object", "additionalProperties": false, "required": ["x", "y", "w", "h"],
+      "description": "Physical pixels in virtual-desktop coordinates unless stated otherwise.",
+      "properties": {"x": {"type": "number"}, "y": {"type": "number"}, "w": {"type": "number", "minimum": 0}, "h": {"type": "number", "minimum": 0}}
+    },
+    "Point": {"type": "object", "additionalProperties": false, "required": ["x", "y"], "properties": {"x": {"type": "number"}, "y": {"type": "number"}}},
+    "NormPoint": {
+      "type": "object", "additionalProperties": false, "required": ["x", "y"],
+      "description": "Coordinates normalized to [0,1] relative to a frame.",
+      "properties": {"x": {"type": "number", "minimum": 0, "maximum": 1}, "y": {"type": "number", "minimum": 0, "maximum": 1}}
+    },
+    "Display": {
+      "type": "object", "additionalProperties": false, "required": ["id", "bounds", "scale", "primary"],
+      "properties": {
+        "id": {"type": "string", "minLength": 1, "maxLength": 64},
+        "name": {"type": "string", "maxLength": 128},
+        "bounds": {"$ref": "#/$defs/Rect"},
+        "work_area": {"$ref": "#/$defs/Rect"},
+        "scale": {"type": "number", "exclusiveMinimum": 0, "description": "OS scale factor (1.0 = 96 DPI on Windows)."},
+        "primary": {"type": "boolean"}
+      }
+    },
+    "AppIdentity": {
+      "type": "object", "additionalProperties": false, "required": ["pid", "process_name"],
+      "properties": {
+        "pid": {"type": "integer", "minimum": 0},
+        "process_start": {"type": "string", "pattern": "^[0-9]{1,20}$", "description": "Process creation time, platform ticks as decimal string. Binds identity against pid reuse."},
+        "process_name": {"type": "string", "minLength": 1, "maxLength": 260},
+        "exe_path": {"type": "string", "maxLength": 1024}
+      }
+    },
+    "WindowInfo": {
+      "type": "object", "additionalProperties": false, "required": ["window_id", "app", "bounds"],
+      "properties": {
+        "window_id": {"type": "string", "minLength": 1, "maxLength": 32},
+        "app": {"$ref": "#/$defs/AppIdentity"},
+        "title": {"type": "string", "maxLength": 512},
+        "bounds": {"$ref": "#/$defs/Rect"},
+        "display_id": {"type": "string", "maxLength": 64},
+        "focused": {"type": "boolean"},
+        "minimized": {"type": "boolean"},
+        "elevated": {"type": "boolean", "description": "Target runs at a higher integrity level than Aeris; input is blocked by the OS and Aeris does not bypass it."}
+      }
+    },
+    "WindowList": {"type": "object", "additionalProperties": false, "required": ["windows"], "properties": {"windows": {"type": "array", "maxItems": 512, "items": {"$ref": "#/$defs/WindowInfo"}}}},
+
+    "AuthChallenge": {
+      "type": "object", "additionalProperties": false, "required": ["nonce", "engine_version", "protocol"],
+      "properties": {
+        "nonce": {"$ref": "#/$defs/Hex64"},
+        "engine_version": {"type": "string", "maxLength": 32},
+        "protocol": {"type": "object", "additionalProperties": false, "required": ["min", "max"], "properties": {"min": {"type": "integer", "minimum": 1}, "max": {"type": "integer", "minimum": 1}}}
+      }
+    },
+    "SessionHelloParams": {
+      "type": "object", "additionalProperties": false, "required": ["protocol", "role", "client", "proof", "capabilities"],
+      "properties": {
+        "protocol": {"type": "integer", "minimum": 1},
+        "role": {"enum": ["host", "control"]},
+        "client": {
+          "type": "object", "additionalProperties": false, "required": ["name", "version", "platform"],
+          "properties": {
+            "name": {"type": "string", "minLength": 1, "maxLength": 64},
+            "version": {"type": "string", "maxLength": 32},
+            "platform": {"$ref": "#/$defs/Platform"},
+            "arch": {"type": "string", "maxLength": 16},
+            "os_version": {"type": "string", "maxLength": 64}
+          }
+        },
+        "proof": {"$ref": "#/$defs/Hex64", "description": "hex(HMAC-SHA256(token_for_role, 'aeris/v1/client\\n' + role + '\\n' + nonce))"},
+        "capabilities": {"type": "array", "maxItems": 32, "uniqueItems": true, "items": {"enum": ["capture", "capture.window", "elements", "input", "input.background", "audio.in", "audio.out", "speech.native", "overlay", "confirm"]}},
+        "displays": {"type": "array", "maxItems": 16, "items": {"$ref": "#/$defs/Display"}}
+      }
+    },
+    "SessionHelloResult": {
+      "type": "object", "additionalProperties": false, "required": ["session_id", "engine_version", "proof", "capabilities"],
+      "properties": {
+        "session_id": {"type": "string", "minLength": 1, "maxLength": 64},
+        "engine_version": {"type": "string", "maxLength": 32},
+        "proof": {"$ref": "#/$defs/Hex64", "description": "hex(HMAC-SHA256(token_for_role, 'aeris/v1/engine\\n' + role + '\\n' + nonce))"},
+        "capabilities": {"type": "array", "maxItems": 32, "items": {"type": "string", "maxLength": 32}},
+        "default_mode": {"$ref": "#/$defs/Mode"}
+      }
+    },
+
+    "TaskStartParams": {
+      "type": "object", "additionalProperties": false, "required": ["text", "mode"],
+      "properties": {
+        "text": {"type": "string", "minLength": 1, "maxLength": 4000},
+        "mode": {"$ref": "#/$defs/Mode"},
+        "source": {"enum": ["text", "voice", "mcp", "ui"]},
+        "language": {"type": "string", "maxLength": 16},
+        "target_window": {"type": "string", "maxLength": 32}
+      }
+    },
+    "TaskRef": {"type": "object", "additionalProperties": false, "required": ["task_id"], "properties": {"task_id": {"type": "string", "minLength": 1, "maxLength": 64}}},
+    "TaskCancelParams": {
+      "type": "object", "additionalProperties": false, "required": ["reason"],
+      "properties": {"task_id": {"type": "string", "maxLength": 64}, "reason": {"type": "string", "maxLength": 200}}
+    },
+    "ListParams": {
+      "type": "object", "additionalProperties": false,
+      "properties": {"limit": {"type": "integer", "minimum": 1, "maximum": 500}, "before_ms": {"type": "integer", "minimum": 0}}
+    },
+    "PlanApproveParams": {
+      "type": "object", "additionalProperties": false, "required": ["task_id", "mode"],
+      "properties": {"task_id": {"type": "string", "maxLength": 64}, "mode": {"enum": ["background", "control"]}}
+    },
+    "TaskSummary": {
+      "type": "object", "additionalProperties": false, "required": ["task_id", "text", "mode", "state", "steps", "created_ms", "updated_ms"],
+      "properties": {
+        "task_id": {"type": "string", "maxLength": 64},
+        "text": {"type": "string", "maxLength": 4000},
+        "mode": {"$ref": "#/$defs/Mode"},
+        "state": {"$ref": "#/$defs/TaskStateName"},
+        "phase": {"$ref": "#/$defs/Phase"},
+        "steps": {"type": "integer", "minimum": 0},
+        "created_ms": {"type": "integer", "minimum": 0},
+        "updated_ms": {"type": "integer", "minimum": 0},
+        "plan": {"type": "array", "maxItems": 50, "items": {"type": "string", "maxLength": 300}},
+        "result": {
+          "type": "object", "additionalProperties": false, "required": ["success", "summary"],
+          "properties": {"success": {"type": "boolean"}, "summary": {"type": "string", "maxLength": 4000}}
+        }
+      }
+    },
+    "TaskList": {"type": "object", "additionalProperties": false, "required": ["items"], "properties": {"items": {"type": "array", "maxItems": 500, "items": {"$ref": "#/$defs/TaskSummary"}}}},
+    "TaskStep": {
+      "type": "object", "additionalProperties": false, "required": ["task_id", "index", "op", "status"],
+      "properties": {
+        "task_id": {"type": "string", "maxLength": 64},
+        "index": {"type": "integer", "minimum": 0},
+        "op": {"type": "string", "maxLength": 32},
+        "summary": {"type": "string", "maxLength": 500},
+        "status": {"enum": ["proposed", "blocked", "awaiting_confirmation", "running", "ok", "failed", "refused", "stale", "skipped"]},
+        "risk": {"$ref": "#/$defs/RiskLevel"},
+        "why": {"type": "string", "maxLength": 300},
+        "error": {"type": "string", "maxLength": 500},
+        "via": {"type": "string", "maxLength": 32},
+        "exec_ms": {"type": "number", "minimum": 0}
+      }
+    },
+
+    "ElementTarget": {
+      "type": "object", "additionalProperties": false, "required": ["element", "snapshot"],
+      "properties": {"element": {"type": "string", "pattern": "^e[0-9]{1,5}$"}, "snapshot": {"type": "string", "pattern": "^s[0-9]{1,9}$"}}
+    },
+    "PointTarget": {
+      "type": "object", "additionalProperties": false, "required": ["point", "frame"],
+      "properties": {"point": {"$ref": "#/$defs/NormPoint"}, "frame": {"type": "string", "pattern": "^f[0-9]{1,12}$"}}
+    },
+    "Target": {"oneOf": [{"$ref": "#/$defs/ElementTarget"}, {"$ref": "#/$defs/PointTarget"}]},
+    "Action": {
+      "oneOf": [
+        {"$ref": "#/$defs/ActClick"}, {"$ref": "#/$defs/ActMove"}, {"$ref": "#/$defs/ActDrag"}, {"$ref": "#/$defs/ActScroll"},
+        {"$ref": "#/$defs/ActType"}, {"$ref": "#/$defs/ActKey"}, {"$ref": "#/$defs/ActElement"}, {"$ref": "#/$defs/ActSetValue"},
+        {"$ref": "#/$defs/ActOpenApp"}, {"$ref": "#/$defs/ActOpenUrl"}, {"$ref": "#/$defs/ActSwitchWindow"},
+        {"$ref": "#/$defs/ActWindow"}, {"$ref": "#/$defs/ActWait"}
+      ]
+    },
+    "ActClick": {
+      "type": "object", "additionalProperties": false, "required": ["op", "target"],
+      "properties": {"op": {"const": "click"}, "target": {"$ref": "#/$defs/Target"}, "button": {"enum": ["left", "right", "middle"]}, "count": {"type": "integer", "minimum": 1, "maximum": 3}}
+    },
+    "ActMove": {"type": "object", "additionalProperties": false, "required": ["op", "target"], "properties": {"op": {"const": "move"}, "target": {"$ref": "#/$defs/Target"}}},
+    "ActDrag": {"type": "object", "additionalProperties": false, "required": ["op", "from", "to"], "properties": {"op": {"const": "drag"}, "from": {"$ref": "#/$defs/Target"}, "to": {"$ref": "#/$defs/Target"}}},
+    "ActScroll": {
+      "type": "object", "additionalProperties": false, "required": ["op", "direction", "amount"],
+      "properties": {"op": {"const": "scroll"}, "target": {"$ref": "#/$defs/Target"}, "direction": {"enum": ["up", "down", "left", "right"]}, "amount": {"type": "integer", "minimum": 1, "maximum": 30}}
+    },
+    "ActType": {
+      "type": "object", "additionalProperties": false, "required": ["op", "text"],
+      "properties": {"op": {"const": "type"}, "text": {"type": "string", "minLength": 1, "maxLength": 4000}, "target": {"$ref": "#/$defs/Target"}}
+    },
+    "ActKey": {
+      "type": "object", "additionalProperties": false, "required": ["op", "keys"],
+      "properties": {"op": {"const": "key"}, "keys": {"type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-z0-9]+(\\+[a-z0-9]+)*$"}, "repeat": {"type": "integer", "minimum": 1, "maximum": 20}}
+    },
+    "ActElement": {
+      "type": "object", "additionalProperties": false, "required": ["op", "target"],
+      "properties": {"op": {"enum": ["invoke", "toggle", "select", "expand", "collapse", "focus"]}, "target": {"$ref": "#/$defs/ElementTarget"}}
+    },
+    "ActSetValue": {
+      "type": "object", "additionalProperties": false, "required": ["op", "target", "text"],
+      "properties": {"op": {"const": "set_value"}, "target": {"$ref": "#/$defs/ElementTarget"}, "text": {"type": "string", "maxLength": 4000}}
+    },
+    "ActOpenApp": {"type": "object", "additionalProperties": false, "required": ["op", "name"], "properties": {"op": {"const": "open_app"}, "name": {"type": "string", "minLength": 1, "maxLength": 200}}},
+    "ActOpenUrl": {"type": "object", "additionalProperties": false, "required": ["op", "url"], "properties": {"op": {"const": "open_url"}, "url": {"type": "string", "maxLength": 2048, "pattern": "^(https?://|mailto:)"}}},
+    "ActSwitchWindow": {
+      "type": "object", "additionalProperties": false, "required": ["op"],
+      "properties": {"op": {"const": "switch_window"}, "window_id": {"type": "string", "maxLength": 32}, "title": {"type": "string", "maxLength": 200}, "process": {"type": "string", "maxLength": 260}}
+    },
+    "ActWindow": {
+      "type": "object", "additionalProperties": false, "required": ["op", "action"],
+      "properties": {"op": {"const": "window"}, "action": {"enum": ["minimize", "maximize", "restore", "close"]}, "window_id": {"type": "string", "maxLength": 32}}
+    },
+    "ActWait": {"type": "object", "additionalProperties": false, "required": ["op", "ms"], "properties": {"op": {"const": "wait"}, "ms": {"type": "integer", "minimum": 0, "maximum": 10000}}},
+    "ActGuard": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "window_id": {"type": "string", "maxLength": 32, "description": "Window the action must land on."},
+        "allowed_processes": {"type": "array", "maxItems": 32, "items": {"type": "string", "maxLength": 260}, "description": "Lower-case process names the task may act on."}
+      }
+    },
+    "ActRequest": {
+      "type": "object", "additionalProperties": false, "required": ["action_id", "task_id", "mode", "action"],
+      "properties": {
+        "action_id": {"type": "string", "pattern": "^a[0-9]{1,12}$"},
+        "task_id": {"type": "string", "maxLength": 64},
+        "mode": {"$ref": "#/$defs/Mode"},
+        "action": {"$ref": "#/$defs/Action"},
+        "guard": {"$ref": "#/$defs/ActGuard"}
+      }
+    },
+    "ActErrorCode": {
+      "enum": ["stale_target", "element_not_found", "element_disabled", "password_field", "excluded_app", "aeris_window", "elevated_target", "mode_forbidden", "control_not_authorized", "off_target", "user_interrupted", "emergency_stopped", "timeout", "invalid_action", "not_supported", "platform_error", "launch_failed"]
+    },
+    "ActResult": {
+      "type": "object", "additionalProperties": false, "required": ["action_id", "status"],
+      "properties": {
+        "action_id": {"type": "string", "pattern": "^a[0-9]{1,12}$"},
+        "status": {"enum": ["ok", "failed", "refused", "stale", "needs_control"]},
+        "via": {"enum": ["uia_invoke", "uia_toggle", "uia_select", "uia_expand", "uia_collapse", "uia_focus", "uia_value", "uia_scroll", "input_mouse", "input_keyboard", "shell", "window_api", "none"]},
+        "error": {
+          "type": "object", "additionalProperties": false, "required": ["code", "message"],
+          "properties": {"code": {"$ref": "#/$defs/ActErrorCode"}, "message": {"type": "string", "maxLength": 500}}
+        },
+        "exec_ms": {"type": "number", "minimum": 0},
+        "foreground": {"$ref": "#/$defs/WindowInfo"}
+      }
+    },
+
+    "ObserveFrameParams": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "display_id": {"type": "string", "maxLength": 64},
+        "window_id": {"type": "string", "maxLength": 32},
+        "max_edge": {"type": "integer", "minimum": 256, "maximum": 4096},
+        "format": {"enum": ["jpeg", "png"]},
+        "quality": {"type": "integer", "minimum": 30, "maximum": 100}
+      }
+    },
+    "FrameRef": {
+      "type": "object", "additionalProperties": false, "required": ["frame_id"],
+      "properties": {"frame_id": {"type": "string", "pattern": "^f[0-9]{1,12}$"}}
+    },
+    "FrameHeader": {
+      "type": "object", "additionalProperties": false, "required": ["frame_id", "captured_ms", "width", "height", "format", "region", "scale"],
+      "properties": {
+        "frame_id": {"type": "string", "pattern": "^f[0-9]{1,12}$"},
+        "display_id": {"type": "string", "maxLength": 64},
+        "window_id": {"type": "string", "maxLength": 32},
+        "captured_ms": {"type": "number", "minimum": 0, "description": "Unix epoch milliseconds at capture."},
+        "width": {"type": "integer", "minimum": 1, "maximum": 16384},
+        "height": {"type": "integer", "minimum": 1, "maximum": 16384},
+        "format": {"enum": ["jpeg", "png"]},
+        "region": {"$ref": "#/$defs/Rect"},
+        "scale": {"type": "number", "exclusiveMinimum": 0, "description": "Frame pixels per physical pixel."},
+        "change": {"type": "number", "minimum": 0, "maximum": 1, "description": "Fraction of the frame that changed since the previous frame of the same source."},
+        "dirty": {"type": "array", "maxItems": 64, "items": {"$ref": "#/$defs/Rect"}, "description": "Changed regions in frame pixels."},
+        "cursor": {"$ref": "#/$defs/Point"},
+        "reason": {"enum": ["stream", "request", "heartbeat"]},
+        "capture_ms": {"type": "number", "minimum": 0},
+        "encode_ms": {"type": "number", "minimum": 0}
+      }
+    },
+    "AudioInHeader": {
+      "type": "object", "additionalProperties": false, "required": ["stream_id", "seq", "ts_ms", "sample_rate", "channels", "encoding"],
+      "properties": {
+        "stream_id": {"type": "string", "maxLength": 64},
+        "seq": {"type": "integer", "minimum": 0},
+        "ts_ms": {"type": "number", "minimum": 0},
+        "sample_rate": {"enum": [16000, 24000, 48000]},
+        "channels": {"const": 1},
+        "encoding": {"const": "pcm_s16le"},
+        "level_db": {"type": "number", "maximum": 0}
+      }
+    },
+    "AudioOutHeader": {
+      "type": "object", "additionalProperties": false, "required": ["stream_id", "seq", "sample_rate", "channels", "encoding", "last"],
+      "properties": {
+        "stream_id": {"type": "string", "maxLength": 64},
+        "seq": {"type": "integer", "minimum": 0},
+        "sample_rate": {"enum": [16000, 22050, 24000, 44100, 48000]},
+        "channels": {"const": 1},
+        "encoding": {"const": "pcm_s16le"},
+        "last": {"type": "boolean"}
+      }
+    },
+    "ObserveElementsParams": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "window_id": {"type": "string", "maxLength": 32, "description": "Window to read. Default: foreground window."},
+        "max_nodes": {"type": "integer", "minimum": 10, "maximum": 2000},
+        "max_depth": {"type": "integer", "minimum": 1, "maximum": 64}
+      }
+    },
+    "UiElement": {
+      "type": "object", "additionalProperties": false, "required": ["id", "role", "rect", "enabled"],
+      "properties": {
+        "id": {"type": "string", "pattern": "^e[0-9]{1,5}$"},
+        "role": {"type": "string", "maxLength": 32},
+        "name": {"type": "string", "maxLength": 200},
+        "value": {"type": "string", "maxLength": 200, "description": "Never present for password fields."},
+        "automation_id": {"type": "string", "maxLength": 128},
+        "class_name": {"type": "string", "maxLength": 128},
+        "rect": {"$ref": "#/$defs/Rect"},
+        "enabled": {"type": "boolean"},
+        "focused": {"type": "boolean"},
+        "password": {"type": "boolean"},
+        "checked": {"type": "boolean"},
+        "expanded": {"type": "boolean"},
+        "selected": {"type": "boolean"},
+        "actions": {"type": "array", "maxItems": 10, "uniqueItems": true, "items": {"enum": ["invoke", "toggle", "select", "expand", "collapse", "set_value", "scroll", "focus"]}},
+        "depth": {"type": "integer", "minimum": 0, "maximum": 64}
+      }
+    },
+    "ElementSnapshot": {
+      "type": "object", "additionalProperties": false, "required": ["snapshot_id", "captured_ms", "elements", "truncated"],
+      "properties": {
+        "snapshot_id": {"type": "string", "pattern": "^s[0-9]{1,9}$"},
+        "captured_ms": {"type": "number", "minimum": 0},
+        "window": {"$ref": "#/$defs/WindowInfo"},
+        "elements": {"type": "array", "maxItems": 2000, "items": {"$ref": "#/$defs/UiElement"}},
+        "truncated": {"type": "boolean"},
+        "hidden_password_fields": {"type": "integer", "minimum": 0}
+      }
+    },
+    "ObserveSettleParams": {
+      "type": "object", "additionalProperties": false, "required": ["since_ms"],
+      "properties": {
+        "since_ms": {"type": "number", "minimum": 0},
+        "timeout_ms": {"type": "integer", "minimum": 0, "maximum": 15000},
+        "quiet_ms": {"type": "integer", "minimum": 0, "maximum": 5000}
+      }
+    },
+    "SettleResult": {
+      "type": "object", "additionalProperties": false, "required": ["changed", "settled", "waited_ms"],
+      "properties": {"changed": {"type": "boolean"}, "settled": {"type": "boolean"}, "waited_ms": {"type": "number", "minimum": 0}, "change": {"type": "number", "minimum": 0, "maximum": 1}}
+    },
+
+    "HostState": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "foreground": {"oneOf": [{"$ref": "#/$defs/WindowInfo"}, {"type": "null"}]},
+        "cursor": {"$ref": "#/$defs/Point"},
+        "displays": {"type": "array", "maxItems": 16, "items": {"$ref": "#/$defs/Display"}},
+        "control_authorized": {"type": "boolean"},
+        "capture_active": {"type": "boolean"},
+        "mic_active": {"type": "boolean"}
+      }
+    },
+    "UserInterrupt": {
+      "type": "object", "additionalProperties": false, "required": ["kind"],
+      "properties": {
+        "kind": {"enum": ["takeover", "escape", "stop_hotkey", "pause_hotkey"]},
+        "released": {"type": "array", "maxItems": 32, "items": {"type": "string", "maxLength": 32}}
+      }
+    },
+
+    "UiConfirmParams": {
+      "type": "object", "additionalProperties": false, "required": ["confirm_id", "task_id", "title", "summary", "risk", "timeout_s"],
+      "properties": {
+        "confirm_id": {"type": "string", "maxLength": 64},
+        "task_id": {"type": "string", "maxLength": 64},
+        "title": {"type": "string", "maxLength": 120},
+        "summary": {"type": "string", "maxLength": 1000},
+        "risk": {"$ref": "#/$defs/RiskLevel"},
+        "category": {"type": "string", "maxLength": 32},
+        "target_rect": {"$ref": "#/$defs/Rect"},
+        "timeout_s": {"type": "integer", "minimum": 1, "maximum": 600}
+      }
+    },
+    "UiConfirmResult": {
+      "type": "object", "additionalProperties": false, "required": ["approved", "by"],
+      "properties": {"approved": {"type": "boolean"}, "by": {"enum": ["user", "timeout", "no_ui", "stopped"]}}
+    },
+    "UiRequestControlParams": {
+      "type": "object", "additionalProperties": false, "required": ["task_id", "reason"],
+      "properties": {"task_id": {"type": "string", "maxLength": 64}, "reason": {"type": "string", "maxLength": 500}, "apps": {"type": "array", "maxItems": 16, "items": {"type": "string", "maxLength": 260}}}
+    },
+    "UiRequestControlResult": {"type": "object", "additionalProperties": false, "required": ["granted"], "properties": {"granted": {"type": "boolean"}}},
+    "UiPoint": {
+      "type": "object", "additionalProperties": false, "required": ["style", "ttl_ms"],
+      "properties": {
+        "task_id": {"type": "string", "maxLength": 64},
+        "rect": {"$ref": "#/$defs/Rect"},
+        "point": {"$ref": "#/$defs/Point"},
+        "label": {"type": "string", "maxLength": 120},
+        "style": {"enum": ["pointer", "highlight", "pulse", "intent"]},
+        "ttl_ms": {"type": "integer", "minimum": 100, "maximum": 60000}
+      }
+    },
+    "AgentStatus": {
+      "type": "object", "additionalProperties": false, "required": ["state"],
+      "properties": {
+        "state": {"enum": ["idle", "listening", "thinking", "acting", "waiting_user", "paused", "speaking", "error"]},
+        "task_id": {"type": "string", "maxLength": 64},
+        "phase": {"$ref": "#/$defs/Phase"},
+        "detail": {"type": "string", "maxLength": 300}
+      }
+    },
+    "Say": {
+      "type": "object", "additionalProperties": false, "required": ["text", "final"],
+      "properties": {"text": {"type": "string", "maxLength": 8000}, "final": {"type": "boolean"}, "task_id": {"type": "string", "maxLength": 64}, "utterance_id": {"type": "string", "maxLength": 64}}
+    },
+    "Transcript": {
+      "type": "object", "additionalProperties": false, "required": ["text", "final", "stream_id"],
+      "properties": {"text": {"type": "string", "maxLength": 4000}, "final": {"type": "boolean"}, "stream_id": {"type": "string", "maxLength": 64}, "language": {"type": "string", "maxLength": 16}}
+    },
+    "AudioStop": {"type": "object", "additionalProperties": false, "properties": {"stream_id": {"type": "string", "maxLength": 64}}},
+    "SpeechNativeParams": {
+      "type": "object", "additionalProperties": false, "required": ["text"],
+      "properties": {"text": {"type": "string", "minLength": 1, "maxLength": 4000}, "language": {"type": "string", "maxLength": 16}, "voice": {"type": "string", "maxLength": 128}, "rate": {"type": "number", "minimum": 0.5, "maximum": 2.0}}
+    },
+    "EngineError": {
+      "type": "object", "additionalProperties": false, "required": ["code", "message"],
+      "properties": {"code": {"type": "string", "maxLength": 64}, "message": {"type": "string", "maxLength": 1000}, "task_id": {"type": "string", "maxLength": 64}}
+    },
+
+    "VoiceStartParams": {
+      "type": "object", "additionalProperties": false, "required": ["mode"],
+      "properties": {"mode": {"enum": ["push_to_talk", "continuous"]}, "language": {"type": "string", "maxLength": 16}, "sample_rate": {"enum": [16000, 24000, 48000]}}
+    },
+    "VoiceStream": {"type": "object", "additionalProperties": false, "required": ["stream_id"], "properties": {"stream_id": {"type": "string", "maxLength": 64}}},
+    "VoiceStopParams": {
+      "type": "object", "additionalProperties": false, "required": ["stream_id"],
+      "properties": {"stream_id": {"type": "string", "maxLength": 64}, "cancel": {"type": "boolean"}}
+    },
+    "DescribeParams": {"type": "object", "additionalProperties": false, "properties": {"question": {"type": "string", "maxLength": 1000}}},
+    "DescribeResult": {"type": "object", "additionalProperties": false, "required": ["text"], "properties": {"text": {"type": "string", "maxLength": 8000}, "frame_id": {"type": "string", "maxLength": 16}}},
+
+    "SessionStatus": {
+      "type": "object", "additionalProperties": false, "required": ["host_connected", "default_mode"],
+      "properties": {
+        "host_connected": {"type": "boolean"},
+        "default_mode": {"$ref": "#/$defs/Mode"},
+        "active_task": {"$ref": "#/$defs/TaskSummary"},
+        "foreground": {"oneOf": [{"$ref": "#/$defs/WindowInfo"}, {"type": "null"}]},
+        "control_authorized": {"type": "boolean"}
+      }
+    },
+    "ScreenCaptureParams": {"type": "object", "additionalProperties": false, "properties": {"max_edge": {"type": "integer", "minimum": 256, "maximum": 2560}}},
+    "ScreenCaptureResult": {
+      "type": "object", "additionalProperties": false, "required": ["frame_id", "media_type", "data_base64", "width", "height"],
+      "properties": {
+        "frame_id": {"type": "string", "pattern": "^f[0-9]{1,12}$"},
+        "media_type": {"enum": ["image/jpeg", "image/png"]},
+        "data_base64": {"type": "string", "maxLength": 22369622},
+        "width": {"type": "integer", "minimum": 1},
+        "height": {"type": "integer", "minimum": 1}
+      }
+    },
+    "ActionExecuteParams": {
+      "type": "object", "additionalProperties": false, "required": ["action", "mode"],
+      "properties": {
+        "action": {"type": "object", "description": "One planner action line (see engine docs: element ids refer to the latest screen.elements snapshot)."},
+        "mode": {"enum": ["background", "control"]},
+        "reason": {"type": "string", "maxLength": 300}
+      }
+    },
+    "ActionExecuteResult": {
+      "type": "object", "additionalProperties": false, "required": ["status", "risk"],
+      "properties": {
+        "status": {"enum": ["ok", "failed", "refused", "stale", "needs_control", "blocked", "denied"]},
+        "risk": {"$ref": "#/$defs/RiskLevel"},
+        "detail": {"type": "string", "maxLength": 500}
+      }
+    },
+    "SettingsDoc": {"type": "object", "description": "Engine settings document (validated by the engine's settings model)."},
+    "SettingsPatch": {"type": "object", "additionalProperties": false, "required": ["patch"], "properties": {"patch": {"type": "object"}}},
+    "SecretName": {"enum": ["openai", "anthropic", "gemini", "openrouter", "deepgram", "cartesia", "elevenlabs", "openai_compatible"]},
+    "SecretSetParams": {"type": "object", "additionalProperties": false, "required": ["name", "value"], "properties": {"name": {"$ref": "#/$defs/SecretName"}, "value": {"type": "string", "minLength": 1, "maxLength": 4096}}},
+    "SecretRef": {"type": "object", "additionalProperties": false, "required": ["name"], "properties": {"name": {"$ref": "#/$defs/SecretName"}}},
+    "SecretStatus": {"type": "object", "additionalProperties": false, "required": ["name", "configured"], "properties": {"name": {"$ref": "#/$defs/SecretName"}, "configured": {"type": "boolean"}, "source": {"enum": ["keystore", "environment", "none"]}}},
+    "SecretStatusList": {"type": "object", "additionalProperties": false, "required": ["items"], "properties": {"items": {"type": "array", "maxItems": 16, "items": {"$ref": "#/$defs/SecretStatus"}}}},
+    "ModelsListParams": {"type": "object", "additionalProperties": false, "required": ["provider"], "properties": {"provider": {"type": "string", "maxLength": 32}}},
+    "ModelsList": {
+      "type": "object", "additionalProperties": false, "required": ["models"],
+      "properties": {"models": {"type": "array", "maxItems": 2000, "items": {"type": "object", "additionalProperties": false, "required": ["id"], "properties": {"id": {"type": "string", "maxLength": 256}, "vision": {"type": "boolean"}}}}}
+    },
+    "TelemetrySummary": {
+      "type": "object", "additionalProperties": false, "required": ["metrics"],
+      "properties": {
+        "metrics": {
+          "type": "array", "maxItems": 64,
+          "items": {
+            "type": "object", "additionalProperties": false, "required": ["name", "count", "p50_ms", "p95_ms"],
+            "properties": {"name": {"type": "string", "maxLength": 64}, "count": {"type": "integer", "minimum": 0}, "p50_ms": {"type": "number"}, "p95_ms": {"type": "number"}}
+          }
+        },
+        "process": {
+          "type": "object", "additionalProperties": false,
+          "properties": {"cpu_percent": {"type": "number"}, "rss_mb": {"type": "number"}}
+        }
+      }
+    }
+  }
+}

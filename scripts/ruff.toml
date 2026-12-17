@@ -1,0 +1,12 @@
+# Lint and format settings for the repository scripts (same rules as the engine).
+line-length = 120
+target-version = "py312"
+
+[lint]
+select = ["E", "F", "W", "B", "I", "UP", "ASYNC", "S", "PLE", "RUF"]
+ignore = ["S101", "RUF001", "RUF002", "RUF003", "S311"]
+
+[lint.per-file-ignores]
+# The scripts start local tools (uv, rustc, the built engine) on purpose, with argument lists.
+"*.py" = ["S603", "S607"]
+"tests/**" = ["S105", "S106", "S108"]

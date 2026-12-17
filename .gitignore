@@ -1,0 +1,36 @@
+# Rust
+/target/
+**/target/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+engine/build/
+engine/dist/
+*.egg-info/
+
+# Node / desktop
+node_modules/
+desktop/dist/
+desktop/src-tauri/binaries/*
+!desktop/src-tauri/binaries/.gitkeep
+desktop/src-tauri/gen/schemas/
+
+# Local data, logs, secrets
+*.log
+.env
+.env.*
+!.env.example
+/.scratch/
+/runtime/
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini

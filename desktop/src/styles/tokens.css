@@ -1,0 +1,128 @@
+/*
+ * Aeris design tokens. Palette taken from the Aeris mark: deep ink blues, an aquamarine to
+ * lavender-blue stroke and a cool paper white. Contrast pairs noted below meet WCAG AA.
+ */
+:root {
+  --font-ui: "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", -apple-system,
+    BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+  --font-display: "Segoe UI Variable Display", "Segoe UI Variable", "Segoe UI", -apple-system,
+    BlinkMacSystemFont, "SF Pro Display", system-ui, sans-serif;
+
+  --text-xs: 0.75rem;
+  --text-sm: 0.8125rem;
+  --text-md: 0.875rem;
+  --text-lg: 1rem;
+  --text-xl: 1.25rem;
+  --text-2xl: 1.625rem;
+  --text-3xl: 2.125rem;
+  --leading-tight: 1.25;
+  --leading: 1.5;
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-7: 32px;
+  --space-8: 48px;
+
+  /* Radius grows with the size of the surface. */
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-xl: 22px;
+  --radius-pill: 999px;
+
+  --ease-out: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --ease-in-out: cubic-bezier(0.45, 0, 0.25, 1);
+  --dur-fast: 150ms;
+  --dur: 200ms;
+  --dur-slow: 250ms;
+
+  --aqua: #5be3cc;
+  --lavender: #93b9ff;
+  --ink-900: #0b1626;
+  --ink-800: #143049;
+  --brand-gradient: linear-gradient(135deg, var(--aqua) 0%, var(--lavender) 100%);
+
+  --titlebar-h: 40px;
+  --statusbar-h: 48px;
+  --sidebar-w: 216px;
+}
+
+:root,
+:root[data-theme="light"] {
+  --bg: #f6f8fb;
+  --bg-sunken: #eef2f7;
+  --surface: #ffffff;
+  --surface-raised: #ffffff;
+  --surface-hover: #f1f5fa;
+  --line: #dde4ee;
+  --line-strong: #c3cedc;
+  --text: #0b1626;
+  --text-2: #3d4e63;
+  --text-3: #5b6b80; /* 5.0:1 on --bg */
+  --accent-text: #0b7a6a; /* 5.2:1 on white */
+  --accent-fill: #5be3cc; /* with --accent-on: 11:1 */
+  --accent-on: #0b1626;
+  --accent-soft: rgba(91, 227, 204, 0.18);
+  --lavender-soft: rgba(147, 185, 255, 0.22);
+  --focus: #3f6fd1;
+  --danger: #c42b2b; /* white text: 5.6:1 */
+  --danger-hover: #a92222;
+  --danger-on: #ffffff;
+  --danger-text: #b42323;
+  --danger-soft: rgba(196, 43, 43, 0.08);
+  --warning-text: #8a4d00; /* on --warning-fill: 5.3:1 */
+  --warning-fill: #ffe2b3;
+  --warning-soft: rgba(255, 176, 32, 0.14);
+  --success-text: #1f7a4d;
+  --success-soft: rgba(31, 122, 77, 0.1);
+  --mic-fill: #ffb020; /* ink text: 9.9:1 */
+  --control-fill: #93b9ff; /* ink text: 9.2:1 */
+  --scrim: rgba(11, 22, 38, 0.38);
+  --shadow-sm: 0 1px 2px rgba(11, 22, 38, 0.06), 0 1px 1px rgba(11, 22, 38, 0.04);
+  --shadow-md: 0 8px 24px -10px rgba(11, 22, 38, 0.18), 0 2px 6px rgba(11, 22, 38, 0.06);
+  --shadow-lg: 0 24px 56px -16px rgba(11, 22, 38, 0.32), 0 6px 16px rgba(11, 22, 38, 0.08);
+  --glass: rgba(255, 255, 255, 0.86);
+  --glass-line: rgba(11, 22, 38, 0.1);
+}
+
+:root[data-theme="dark"] {
+  --bg: #0b1626;
+  --bg-sunken: #08111e;
+  --surface: #0f1f35;
+  --surface-raised: #143049;
+  --surface-hover: #15294a;
+  --line: #1e3a57;
+  --line-strong: #2b4d72;
+  --text: #eaf2fb;
+  --text-2: #a9bcd1; /* 8.5:1 on --surface */
+  --text-3: #7f93ab; /* 5.2:1 on --surface */
+  --accent-text: #5be3cc;
+  --accent-fill: #5be3cc;
+  --accent-on: #0b1626;
+  --accent-soft: rgba(91, 227, 204, 0.14);
+  --lavender-soft: rgba(147, 185, 255, 0.16);
+  --focus: #93b9ff;
+  --danger: #c42b2b;
+  --danger-hover: #d63a3a;
+  --danger-on: #ffffff;
+  --danger-text: #ff8a80;
+  --danger-soft: rgba(255, 107, 97, 0.12);
+  --warning-text: #ffc266;
+  --warning-fill: #ffe2b3;
+  --warning-soft: rgba(255, 194, 102, 0.12);
+  --success-text: #6ee7a8;
+  --success-soft: rgba(110, 231, 168, 0.1);
+  --mic-fill: #ffb020;
+  --control-fill: #93b9ff;
+  --scrim: rgba(3, 8, 15, 0.6);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --shadow-md: 0 10px 28px -12px rgba(0, 0, 0, 0.55), 0 2px 6px rgba(0, 0, 0, 0.3);
+  --shadow-lg: 0 28px 64px -18px rgba(0, 0, 0, 0.7), 0 6px 16px rgba(0, 0, 0, 0.35);
+  --glass: rgba(15, 31, 53, 0.9);
+  --glass-line: rgba(147, 185, 255, 0.16);
+}

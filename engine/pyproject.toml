@@ -1,0 +1,72 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "aeris-engine"
+version = "0.1.0"
+description = "Aeris Engine: multimodal desktop agent orchestration, safety, models and voice."
+requires-python = ">=3.12,<3.14"
+license = { text = "Proprietary" }
+authors = [{ name = "Aeris" }]
+dependencies = [
+  "websockets>=17.4,<18",
+  "httpx>=0.29,<0.30",
+  "pydantic>=2.14,<3",
+  "jsonschema>=4.26,<5",
+  "keyring>=25.7,<26",
+  "pillow>=13,<14",
+  "psutil>=7.2,<8",
+  "tomli-w>=1.2,<2",
+  "mcp>=2.3,<3",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=9.2,<10",
+  "pytest-asyncio>=1.5,<2",
+  "pytest-cov>=7.1,<8",
+  "ruff>=0.14",
+  "mypy>=1.18",
+]
+local-stt = ["faster-whisper>=1.2,<2"]
+build = ["pyinstaller>=6.22,<7"]
+
+[project.scripts]
+aeris-engine = "aeris_engine.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/aeris_engine"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"../protocol/aeris-protocol.v1.schema.json" = "aeris_engine/protocol/aeris-protocol.v1.schema.json"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+markers = [
+  "live_ollama: needs a running local Ollama server with a model",
+  "windows_e2e: needs a real Windows desktop and the native host binary",
+]
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "B", "I", "UP", "ASYNC", "S", "PLE", "RUF"]
+ignore = ["S101", "RUF001", "RUF002", "RUF003", "S311", "ASYNC109"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S105", "S106", "S108", "ASYNC110"]  # tests poll observable state on purpose
+
+[tool.mypy]
+python_version = "3.12"
+files = ["src/aeris_engine"]
+strict = true
+plugins = ["pydantic.mypy"]
+ignore_missing_imports = true
+warn_unused_ignores = false

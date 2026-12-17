@@ -1,0 +1,5 @@
+# Project-level pnpm settings for Aeris Desktop (pnpm reads settings from this file, not
+# from package.json). Dependency build scripts are blocked unless listed here.
+allowBuilds:
+  esbuild: true
+saveExact: true

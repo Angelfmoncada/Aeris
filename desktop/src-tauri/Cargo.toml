@@ -1,0 +1,38 @@
+[package]
+name = "aeris-desktop"
+description = "Aeris Desktop shell: windows, tray/menu bar, UI bridge commands and events, preferences and the link to the native host."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+# Distinct from the binary name: on Windows a library and a binary with the same name produce
+# colliding debug symbol files.
+name = "aeris_desktop_lib"
+path = "src/lib.rs"
+
+[[bin]]
+name = "aeris-desktop"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2.8.1", features = [] }
+
+[dependencies]
+aeris-protocol.workspace = true
+aeris-host.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+# `macos-private-api` must match `app.macOSPrivateApi` in tauri.conf.json (tauri-build checks it).
+tauri = { version = "2.13.1", features = ["tray-icon", "macos-private-api"] }
+tauri-plugin-single-instance = "2.5.5"
+# System UI language for "auto" (tray/menu bar labels) without unsafe code in the shell.
+sys-locale = "0.3.2"
+
+[lints]
+workspace = true

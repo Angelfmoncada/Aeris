@@ -1,0 +1,193 @@
+//! What the desktop shell holds: calls to the engine (host-role allowlist), stop, consent,
+//! hotkeys, capture exclusion and shutdown.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use aeris_protocol::InterruptKind;
+use aeris_protocol::methods;
+use aeris_protocol::rpc::{FORBIDDEN, UNAVAILABLE};
+use serde_json::Value;
+use tokio::sync::{Notify, watch};
+use tokio::task::JoinHandle;
+
+use crate::api::{CaptureTarget, HostError, HostStatus, HotkeyFailure, HotkeyMap};
+use crate::events;
+use crate::shared::Core;
+
+/// Apps the host keeps away from the engine until the engine's settings arrive.
+pub(crate) const DEFAULT_EXCLUDED: &[&str] = &[
+    "keepass.exe",
+    "keepassxc.exe",
+    "1password.exe",
+    "bitwarden.exe",
+    "lastpass.exe",
+];
+
+fn timeout_for(method: &str) -> Duration {
+    match method {
+        "screen.describe" => Duration::from_secs(120),
+        "models.list" | "task.start" | "plan.approve" => Duration::from_secs(45),
+        _ => Duration::from_secs(20),
+    }
+}
+
+/// Keep the host's exclusion list in step with the engine's privacy settings.
+pub(crate) fn apply_settings(core: &Core, settings: &Value) {
+    let Some(list) = settings
+        .pointer("/privacy/excluded_apps")
+        .and_then(Value::as_array)
+    else {
+        return;
+    };
+    // The host's defaults stay excluded too: the engine can only add to them.
+    let names: Vec<&str> = list
+        .iter()
+        .filter_map(Value::as_str)
+        .chain(DEFAULT_EXCLUDED.iter().copied())
+        .collect();
+    core.with(|s| s.policy.set_excluded(names));
+}
+
+pub struct HostHandle {
+    pub(crate) core: Arc<Core>,
+    pub(crate) shutdown: watch::Sender<bool>,
+    pub(crate) restart: Arc<Notify>,
+    pub(crate) supervisor: Option<JoinHandle<()>>,
+    pub(crate) runtime: tokio::runtime::Handle,
+}
+
+impl std::fmt::Debug for HostHandle {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HostHandle").finish_non_exhaustive()
+    }
+}
+
+impl HostHandle {
+    /// Forward a request from the UI to the engine. Only host-role methods the UI may use;
+    /// never the control-only ones (screen.capture, screen.elements, action.execute).
+    pub async fn call(&self, method: &str, params: Value) -> Result<Value, HostError> {
+        if !methods::UI_FORWARDABLE.contains(&method) {
+            return Err(HostError::ForbiddenMethod(method.to_string()));
+        }
+        let consent = self.core.with(|s| s.consent);
+        match method {
+            "voice.start" => {
+                if !consent.microphone {
+                    return Err(HostError::Rpc {
+                        code: FORBIDDEN,
+                        message: "the user has not allowed Aeris to use the microphone".into(),
+                    });
+                }
+                return Err(HostError::Rpc {
+                    code: UNAVAILABLE,
+                    message: "voice input is not available in this build yet".into(),
+                });
+            }
+            "screen.describe" if !consent.screen => {
+                return Err(HostError::Rpc {
+                    code: FORBIDDEN,
+                    message: "the user has not allowed Aeris to see the screen".into(),
+                });
+            }
+            "task.resume" => {
+                if let Some(task) = params.get("task_id").and_then(Value::as_str) {
+                    self.core.resume(task);
+                }
+            }
+            _ => {}
+        }
+        let peer = self
+            .core
+            .peer()
+            .ok_or_else(|| HostError::EngineUnavailable("the engine is not connected".into()))?;
+        let result = peer.request(method, &params, timeout_for(method)).await?;
+        if matches!(method, "settings.get" | "settings.update") {
+            apply_settings(&self.core, &result);
+        }
+        Ok(result)
+    }
+
+    /// Stop the active task now, release held keys and buttons, revoke Control mode.
+    pub fn emergency_stop(&self) {
+        let task = self.core.latch_stop();
+        let core = Arc::clone(&self.core);
+        self.runtime.spawn(async move {
+            core.finish_stop(task, InterruptKind::StopHotkey, "stop_button")
+                .await;
+        });
+    }
+
+    /// Keep an Aeris window (raw native handle) out of every screen capture.
+    pub fn exclude_from_capture(&self, native_window: isize) -> Result<(), HostError> {
+        self.core
+            .desktop
+            .exclude_from_capture(native_window)
+            .map_err(|e| {
+                // Defense in depth: from now on Aeris windows are also painted over in frames.
+                self.core.with(|s| s.exclusion_failed = true);
+                HostError::Platform(e.message)
+            })
+    }
+
+    /// The user's explicit consent. Revoking screen consent forgets every captured pixel.
+    pub fn set_consent(&self, screen: bool, microphone: bool) {
+        self.core.with(|s| {
+            s.consent.screen = screen;
+            s.consent.microphone = microphone;
+            if !screen {
+                s.frames.clear();
+                s.snapshots.clear();
+                s.baselines.clear();
+            }
+        });
+        self.core.publish();
+        let core = Arc::clone(&self.core);
+        self.runtime
+            .spawn(async move { core.send_state_now().await });
+    }
+
+    /// Register the global shortcuts (replacing earlier ones).
+    pub fn set_hotkeys(&self, map: HotkeyMap) -> Vec<HotkeyFailure> {
+        events::register_hotkeys(&self.core, &map)
+    }
+
+    /// Which monitor or app Aeris looks at by default.
+    pub fn set_capture_target(&self, target: CaptureTarget) {
+        self.core.with(|s| s.capture_target = target);
+    }
+
+    /// Try to start the engine again after it failed.
+    pub fn restart_engine(&self) {
+        self.restart.notify_one();
+    }
+
+    pub fn status(&self) -> HostStatus {
+        self.core.status()
+    }
+
+    /// Stop the engine and release everything the host holds.
+    pub async fn shutdown(mut self) {
+        let _ = self.shutdown.send(true);
+        if let Some(supervisor) = self.supervisor.take()
+            && tokio::time::timeout(Duration::from_secs(10), supervisor)
+                .await
+                .is_err()
+        {
+            tracing::warn!("the engine supervisor did not stop in time");
+        }
+        let desktop = Arc::clone(&self.core.desktop);
+        let _ = tokio::task::spawn_blocking(move || {
+            let _ = desktop.arm_input_monitor(false);
+            desktop.stop_speaking();
+            desktop.release_all();
+        })
+        .await;
+    }
+}
+
+impl Drop for HostHandle {
+    fn drop(&mut self) {
+        let _ = self.shutdown.send(true);
+    }
+}

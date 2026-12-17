@@ -1,0 +1,155 @@
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { collectUnlisteners, type Bridge } from "../bridge/client";
+import {
+  createTranslator,
+  I18nProvider,
+  resolveLanguage,
+  systemLanguage,
+  type Language,
+  type Translate,
+} from "../i18n";
+import { useDocumentLanguage, useTheme } from "../lib/hooks";
+import { createCommands, initialUi, type AppCommands, type UiState } from "./commands";
+import { appReducer, engineConnected, initialState, notificationToAction, type AppState } from "./root";
+
+export interface Store {
+  state: AppState;
+  ui: UiState;
+  commands: AppCommands;
+  language: Language;
+  /** The engine is linked and ready for `engine_call`. */
+  connected: boolean;
+}
+
+const StoreContext = createContext<Store | null>(null);
+
+interface ProviderProps {
+  bridge: Bridge;
+  children: ReactNode;
+}
+
+/** Wires the shell events to the reducers and exposes the commands to the window. */
+export function AppStoreProvider({ bridge, children }: ProviderProps) {
+  const [state, dispatch] = useReducer(appReducer, initialState);
+  const [ui, setUi] = useState<UiState>(initialUi);
+  const language = resolveLanguage(state.desktop.config?.language ?? "auto", systemLanguage());
+  const t = useMemo<Translate>(() => createTranslator(language), [language]);
+
+  const stateRef = useRef(state);
+  const tRef = useRef(t);
+  useLayoutEffect(() => {
+    stateRef.current = state;
+    tRef.current = t;
+  });
+
+  const commands = useMemo(
+    () =>
+      createCommands({
+        bridge,
+        dispatch,
+        getState: () => stateRef.current,
+        setUi,
+        translator: () => tRef.current,
+      }),
+    [bridge],
+  );
+
+  useTheme(state.desktop.config?.theme ?? "system");
+  useDocumentLanguage(language);
+  useShellEvents(bridge, dispatch, commands);
+
+  const connected = engineConnected(state);
+  useEffect(() => {
+    if (connected) void commands.loadTasks();
+  }, [connected, commands]);
+
+  useMicWatch(ui.micStreamId, state.host?.mic_active === true, connected, commands);
+
+  const value = useMemo<Store>(
+    () => ({ state, ui, commands, language, connected }),
+    [state, ui, commands, language, connected],
+  );
+  return (
+    <StoreContext.Provider value={value}>
+      <I18nProvider language={language}>{children}</I18nProvider>
+    </StoreContext.Provider>
+  );
+}
+
+export function useStore(): Store {
+  const store = useContext(StoreContext);
+  if (!store) throw new Error("useStore must be used inside AppStoreProvider");
+  return store;
+}
+
+function useShellEvents(bridge: Bridge, dispatch: (action: Parameters<typeof appReducer>[1]) => void, commands: AppCommands) {
+  useEffect(() => {
+    let hostEventSeen = false;
+    const dispose = collectUnlisteners(
+      [
+        bridge.onNotify((notification) => {
+          const action = notificationToAction(notification, Date.now());
+          if (action) dispatch(action);
+          if (notification.method === "transcript" && notification.params.final) {
+            commands.micStreamEnded(notification.params.stream_id);
+          }
+        }),
+        bridge.onConfirm((request) => dispatch({ type: "confirm/add", params: request.params, at: Date.now() })),
+        bridge.onControl((request) =>
+          dispatch({ type: "control/add", requestId: request.request_id, params: request.params, at: Date.now() }),
+        ),
+        bridge.onResolved((resolution) => dispatch({ type: "dialog/resolved", kind: resolution.kind, id: resolution.id })),
+        bridge.onHostStatus((status) => {
+          hostEventSeen = true;
+          dispatch({ type: "host/status", status });
+        }),
+        bridge.onWarning((warning) => commands.warn(warning.code, warning.message)),
+      ],
+      (error) => commands.reportError(error),
+    );
+
+    bridge.hostStatus().then(
+      (status) => {
+        // A pushed status is newer than the answer to this request.
+        if (!hostEventSeen) dispatch({ type: "host/status", status });
+      },
+      (error: unknown) => commands.reportError(error),
+    );
+    bridge.getDesktopConfig().then(
+      (config) => dispatch({ type: "desktop/config", config }),
+      (error: unknown) => commands.reportError(error),
+    );
+    bridge.appInfo().then(
+      (info) => dispatch({ type: "desktop/info", info }),
+      (error: unknown) => commands.reportError(error),
+    );
+    return dispose;
+  }, [bridge, dispatch, commands]);
+}
+
+/** Clears the local voice stream once the host releases the microphone or the engine goes away. */
+function useMicWatch(streamId: string | null, micActive: boolean, connected: boolean, commands: AppCommands) {
+  const seenActive = useRef(false);
+  useEffect(() => {
+    if (streamId === null) {
+      seenActive.current = false;
+      return;
+    }
+    if (!connected) {
+      commands.micStreamEnded();
+      return;
+    }
+    if (micActive) seenActive.current = true;
+    else if (seenActive.current) commands.micStreamEnded();
+  }, [streamId, micActive, connected, commands]);
+}

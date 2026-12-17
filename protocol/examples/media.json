@@ -1,0 +1,5 @@
+[
+  {"kind": 1, "header": {"frame_id": "f17", "display_id": "d0", "captured_ms": 1797465601000.25, "width": 1600, "height": 900, "format": "jpeg", "region": {"x": 0, "y": 0, "w": 2560, "h": 1440}, "scale": 0.625, "change": 0.031, "dirty": [{"x": 100, "y": 80, "w": 300, "h": 40}], "cursor": {"x": 640, "y": 360}, "reason": "stream", "capture_ms": 4.2, "encode_ms": 9.8}},
+  {"kind": 2, "header": {"stream_id": "v_0001", "seq": 12, "ts_ms": 1797465601020.0, "sample_rate": 16000, "channels": 1, "encoding": "pcm_s16le", "level_db": -32.5}},
+  {"kind": 3, "header": {"stream_id": "tts_3", "seq": 0, "sample_rate": 24000, "channels": 1, "encoding": "pcm_s16le", "last": false}}
+]

@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <title>Aeris</title>
+  <defs>
+    <linearGradient id="aeris-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0B1626"/>
+      <stop offset="1" stop-color="#143049"/>
+    </linearGradient>
+    <linearGradient id="aeris-stroke" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0" stop-color="#5BE3CC"/>
+      <stop offset="1" stop-color="#93B9FF"/>
+    </linearGradient>
+  </defs>
+  <rect x="16" y="16" width="480" height="480" rx="112" fill="url(#aeris-bg)"/>
+  <path d="M140 384 L256 124 L372 384" fill="none" stroke="url(#aeris-stroke)" stroke-width="44" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M168 304 C 212 272, 256 334, 300 302 S 368 278, 392 298" fill="none" stroke="#EAF6FF" stroke-width="28" stroke-linecap="round"/>
+</svg>
