@@ -247,6 +247,8 @@ async def test_list_models(wire: Callable[..., Recorder]) -> None:
         (529, "", "overloaded"),
         (500, "", "server"),
         (400, "bad", "bad_request"),
+        # Gemini answers a wrong API key with 400 INVALID_ARGUMENT, not 401.
+        (400, '{"error": {"message": "API key not valid. Please pass a valid API key."}}', "auth"),
     ],
 )
 def test_kind_for_status(status: int, body: str, kind: str) -> None:

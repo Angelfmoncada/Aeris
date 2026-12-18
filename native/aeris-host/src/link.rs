@@ -215,10 +215,7 @@ impl Peer {
         }
         match tokio::time::timeout(timeout, rx).await {
             Ok(Ok(Ok(value))) => Ok(value),
-            Ok(Ok(Err(e))) => Err(HostError::Rpc {
-                code: e.code,
-                message: e.message,
-            }),
+            Ok(Ok(Err(e))) => Err(HostError::from_engine(e)),
             Ok(Err(_)) => Err(HostError::EngineUnavailable(
                 "the engine disconnected".into(),
             )),

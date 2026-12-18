@@ -11,6 +11,7 @@ import logging
 import re
 from collections import deque
 from contextlib import aclosing, suppress
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from aeris_engine.agent.decision import DecisionEngine
@@ -20,7 +21,8 @@ from aeris_engine.providers.base import ProviderError
 from aeris_engine.util.ids import Counter, mono_ms
 from aeris_engine.util.text import clean_untrusted, fold
 from aeris_engine.voice.audio import PcmAligner, duration_ms
-from aeris_engine.voice.stt import BatchTranscriber, DeepgramStream, LocalWhisper, SttResult
+from aeris_engine.voice.recognizers import NoRecognizer, Recognizer, choose
+from aeris_engine.voice.stt import SttResult
 from aeris_engine.voice.tts import CartesiaTts, ElevenLabsTts, OpenAITts
 from aeris_engine.voice.vad import EnergyVad
 
@@ -31,6 +33,12 @@ log = logging.getLogger(__name__)
 
 MAX_UTTERANCE_MS = 60_000
 _PREROLL_FRAMES = 15
+
+
+@dataclass(frozen=True)
+class VoiceStarted:
+    stream_id: str
+    stt: str  # the recognizer that transcribes the stream (protocol SttName)
 
 
 def strip_wake_word(text: str, wake_word: str) -> str:
@@ -162,34 +170,27 @@ class VoiceManager:
         return self.app.settings.current
 
     # ------------------------------------------------------------------ microphone
-    def _make_stt(self) -> Any:
-        v = self.settings.voice
-        secrets = self.app.secrets
-        if v.stt == "deepgram":
-            return DeepgramStream(secrets.get("deepgram"), v.stt_model or "nova-3")
-        if v.stt == "openai":
-            return BatchTranscriber(
-                self.settings.providers.openai_base, secrets.get("openai"), v.stt_model or "gpt-transcribe", "openai"
-            )
-        if v.stt == "whisper_server":
-            return BatchTranscriber(v.whisper_server_url, None, v.stt_model or "whisper-1", "whisper_server")
-        if v.stt == "whisper_local":
-            return LocalWhisper(v.local_whisper_model)
-        raise RpcError(UNAVAILABLE, "speech recognition is off; choose a provider in Settings → Voice")
+    def _make_stt(self) -> Recognizer:
+        try:
+            return choose(self.settings, self.app.secrets)
+        except NoRecognizer as exc:
+            # A stable reason, so the UI can offer Settings → Voice rather than show an error.
+            raise RpcError(UNAVAILABLE, str(exc), {"reason": "stt_unconfigured"}) from None
 
-    async def start(self, mode: str, language: str | None, sample_rate: int) -> str:
+    async def start(self, mode: str, language: str | None, sample_rate: int) -> VoiceStarted:
         v = self.settings.voice
         if mode == "continuous" and not v.continuous_consent:
             raise RpcError(FORBIDDEN, "continuous listening needs your consent in Settings → Voice")
-        stt = self._make_stt()
+        recognizer = self._make_stt()
         if self.stream is not None:
             await self.stop(self.stream.stream_id, cancel=True)
         lang = language or (None if v.stt_language == "auto" else v.stt_language)
-        stream = MicStream(self, self._ids.next(), mode, lang, sample_rate, stt, v.vad_hangover_ms)
+        stream = MicStream(self, self._ids.next(), mode, lang, sample_rate, recognizer.engine, v.vad_hangover_ms)
         stream.task = asyncio.create_task(stream.run(), name=f"aeris-voice-{stream.stream_id}")
         self.stream = stream
+        log.info("microphone stream %s: %s transcribes", stream.stream_id, recognizer.name)
         await self.app.emit("agent.status", {"state": "listening"})
-        return stream.stream_id
+        return VoiceStarted(stream.stream_id, recognizer.name)
 
     async def stop(self, stream_id: str, cancel: bool = False) -> bool:
         stream = self.stream

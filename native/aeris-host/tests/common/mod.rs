@@ -2,6 +2,8 @@
 //! Every test binary compiles this module, and none uses all of it.
 #![allow(dead_code, clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 
+pub mod engine;
+
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -203,6 +205,18 @@ impl Drop for FakeSpeakerStream {
     }
 }
 
+/// What the fake desktop reports as the focused element.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum FakeFocus {
+    /// The "Name" field (e2).
+    #[default]
+    Name,
+    /// The password field (e3).
+    Password,
+    /// The focused element cannot be read.
+    Unreadable,
+}
+
 #[derive(Default)]
 pub struct FakeDesktop {
     pub log: Mutex<Vec<String>>,
@@ -214,6 +228,9 @@ pub struct FakeDesktop {
     pub held: Mutex<Vec<String>>,
     pub mic: FakeMic,
     pub speaker: FakeSpeaker,
+    pub focus: Mutex<FakeFocus>,
+    /// The foreground window cannot be read.
+    pub foreground_fails: AtomicBool,
 }
 
 impl FakeDesktop {
@@ -262,6 +279,9 @@ impl Desktop for FakeDesktop {
         Ok(vec![notepad(), secret()])
     }
     fn foreground(&self) -> aeris_platform::desktop::Result<Option<WindowInfo>> {
+        if self.foreground_fails.load(Ordering::SeqCst) {
+            return Err(PlatformError::os("the foreground window cannot be read"));
+        }
         Ok(Some(notepad()))
     }
     fn window(&self, window_id: &str) -> aeris_platform::desktop::Result<Option<WindowInfo>> {
@@ -319,7 +339,11 @@ impl Desktop for FakeDesktop {
         })
     }
     fn focused(&self) -> aeris_platform::desktop::Result<Option<ElementProbe>> {
-        self.probe("s5", "e2").map(Some)
+        match *self.focus.lock().unwrap() {
+            FakeFocus::Name => self.probe("s5", "e2").map(Some),
+            FakeFocus::Password => self.probe("s5", "e3").map(Some),
+            FakeFocus::Unreadable => Err(PlatformError::os("the focused element cannot be read")),
+        }
     }
     fn element_op(
         &self,

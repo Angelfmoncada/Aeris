@@ -67,7 +67,8 @@ class ProviderSettings(_Section):
 
 
 class VoiceSettings(_Section):
-    stt: Literal["deepgram", "openai", "whisper_local", "whisper_server", "off"] = "off"
+    # "auto": the main model's vendor when it transcribes (Gemini, OpenAI), else local Whisper.
+    stt: Literal["auto", "deepgram", "openai", "gemini", "whisper_local", "whisper_server", "off"] = "auto"
     stt_model: str = Field("", max_length=100)
     stt_language: str = Field("auto", max_length=16)
     whisper_server_url: str = "http://127.0.0.1:8178/v1"

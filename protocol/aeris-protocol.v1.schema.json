@@ -545,7 +545,11 @@
       "type": "object", "additionalProperties": false, "required": ["mode"],
       "properties": {"mode": {"enum": ["push_to_talk", "continuous"]}, "language": {"type": "string", "maxLength": 16}, "sample_rate": {"enum": [16000, 24000, 48000]}}
     },
-    "VoiceStream": {"type": "object", "additionalProperties": false, "required": ["stream_id"], "properties": {"stream_id": {"type": "string", "maxLength": 64}}},
+    "VoiceStream": {
+      "type": "object", "additionalProperties": false, "required": ["stream_id"],
+      "properties": {"stream_id": {"type": "string", "maxLength": 64}, "stt": {"$ref": "#/$defs/SttName"}}
+    },
+    "SttName": {"description": "The speech recognizer that transcribes the stream.", "enum": ["deepgram", "openai", "gemini", "whisper_local", "whisper_server"]},
     "VoiceStopParams": {
       "type": "object", "additionalProperties": false, "required": ["stream_id"],
       "properties": {"stream_id": {"type": "string", "maxLength": 64}, "cancel": {"type": "boolean"}}

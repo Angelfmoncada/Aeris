@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import math
 import struct
 import wave
@@ -13,11 +14,15 @@ from typing import Any
 
 import pytest
 
+from aeris_engine.config.secrets import SecretStore
+from aeris_engine.config.settings import Settings
 from aeris_engine.protocol import media
 from aeris_engine.protocol.rpc import FORBIDDEN, UNAVAILABLE, RpcError
+from aeris_engine.voice import stt as stt_mod
 from aeris_engine.voice.audio import PcmAligner, duration_ms, rms_db, to_wav
 from aeris_engine.voice.manager import strip_wake_word
-from aeris_engine.voice.stt import SttResult
+from aeris_engine.voice.recognizers import NoRecognizer, Recognizer, choose
+from aeris_engine.voice.stt import BatchTranscriber, DeepgramStream, GeminiTranscriber, LocalWhisper, SttResult
 from aeris_engine.voice.vad import EnergyVad
 from tests.conftest import EngineFactory
 from tests.fakes import FakeHost
@@ -121,12 +126,126 @@ async def send_audio(host: FakeHost, stream_id: str, pcm: bytes, chunk_ms: int =
 
 
 async def test_stt_off_is_reported(make_engine: EngineFactory) -> None:
-    engine = await make_engine()
+    engine = await make_engine(settings={"voice": {"stt": "off"}})
     host = await engine.host()
     try:
         with pytest.raises(RpcError) as info:
             await host.client.request("voice.start", {"mode": "push_to_talk"})
         assert info.value.code == UNAVAILABLE
+        assert info.value.data == {"reason": "stt_unconfigured"}
+        assert "Settings → Voice" in info.value.message
+    finally:
+        await host.close()
+
+
+SECRET_VARS = ("DEEPGRAM_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY")
+TEST_KEY = "test-key-0123456789abcdef"
+
+
+@pytest.fixture
+def no_recognizers(monkeypatch: pytest.MonkeyPatch) -> pytest.MonkeyPatch:
+    """No speech API key in the environment and local Whisper not installed; tests add what they need."""
+    for var in SECRET_VARS:
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setattr(LocalWhisper, "installed", staticmethod(lambda: False))
+    return monkeypatch
+
+
+def voice_settings(stt: str, planner: str = "anthropic:claude-sonnet-5-5", **voice: Any) -> Settings:
+    return Settings.model_validate({"voice": {"stt": stt, **voice}, "models": {"planner": planner}})
+
+
+def test_the_chosen_recognizer_runs_when_it_can(no_recognizers: pytest.MonkeyPatch) -> None:
+    no_recognizers.setenv("DEEPGRAM_API_KEY", TEST_KEY)
+    no_recognizers.setenv("GEMINI_API_KEY", TEST_KEY)
+    settings = voice_settings("deepgram", "gemini:gemini-3.8-flash", stt_model="nova-3-general")
+    chosen = choose(settings, SecretStore(use_keyring=False))
+    assert chosen.name == "deepgram"
+    assert isinstance(chosen.engine, DeepgramStream) and chosen.engine.model == "nova-3-general"
+    server = choose(voice_settings("whisper_server"), SecretStore(use_keyring=False))
+    assert server.name == "whisper_server" and isinstance(server.engine, BatchTranscriber)
+
+
+def test_a_recognizer_without_a_key_falls_back_to_the_main_model_vendor(no_recognizers: pytest.MonkeyPatch) -> None:
+    no_recognizers.setenv("GEMINI_API_KEY", TEST_KEY)
+    settings = voice_settings("deepgram", "gemini:gemini-3.8-flash", stt_model="nova-3")
+    chosen = choose(settings, SecretStore(use_keyring=False))
+    assert chosen.name == "gemini" and isinstance(chosen.engine, GeminiTranscriber)
+    # Deepgram's model setting does not reach Gemini; the main model is the general fallback.
+    assert chosen.engine.models == ["gemini-3.5-transcribe", "gemini-3.8-flash"]
+
+
+def test_a_chosen_gemini_model_is_tried_first(no_recognizers: pytest.MonkeyPatch) -> None:
+    no_recognizers.setenv("GOOGLE_API_KEY", TEST_KEY)
+    chosen = choose(voice_settings("gemini", stt_model="gemini-3.8-flash"), SecretStore(use_keyring=False))
+    assert chosen.name == "gemini"
+    assert isinstance(chosen.engine, GeminiTranscriber)
+    assert chosen.engine.models == ["gemini-3.8-flash", "gemini-3.5-transcribe"]
+
+
+def test_auto_starts_at_the_main_model_vendor(no_recognizers: pytest.MonkeyPatch) -> None:
+    no_recognizers.setenv("OPENAI_API_KEY", TEST_KEY)
+    chosen = choose(voice_settings("auto", "openai:gpt-test"), SecretStore(use_keyring=False))
+    assert chosen.name == "openai" and isinstance(chosen.engine, BatchTranscriber)
+    assert chosen.engine.model == "gpt-transcribe"
+    # A main model that does not transcribe: local Whisper, when it is installed.
+    no_recognizers.setattr(LocalWhisper, "installed", staticmethod(lambda: True))
+    local = choose(voice_settings("auto"), SecretStore(use_keyring=False))
+    assert local.name == "whisper_local" and isinstance(local.engine, LocalWhisper)
+
+
+def test_a_local_choice_never_falls_back_to_the_cloud(no_recognizers: pytest.MonkeyPatch) -> None:
+    no_recognizers.setenv("GEMINI_API_KEY", TEST_KEY)
+    with pytest.raises(NoRecognizer, match="local Whisper is not installed"):
+        choose(voice_settings("whisper_local", "gemini:gemini-3.8-flash"), SecretStore(use_keyring=False))
+
+
+def test_no_usable_recognizer_says_why(no_recognizers: pytest.MonkeyPatch) -> None:
+    secrets = SecretStore(use_keyring=False)
+    with pytest.raises(NoRecognizer, match="off"):
+        choose(voice_settings("off"), secrets)
+    with pytest.raises(NoRecognizer, match=r"\(Deepgram has no API key\)"):
+        choose(voice_settings("deepgram", "gemini:gemini-3.8-flash"), secrets)  # and no Gemini key either
+    with pytest.raises(NoRecognizer, match="Settings → Voice"):
+        choose(voice_settings("auto"), secrets)
+
+
+async def test_voice_start_names_the_recognizer_it_uses(
+    make_engine: EngineFactory, no_recognizers: pytest.MonkeyPatch
+) -> None:
+    no_recognizers.setenv("GEMINI_API_KEY", TEST_KEY)
+
+    def no_network(url: str, timeout: float = 60.0) -> Any:
+        raise AssertionError("no audio was sent, so nothing may be transcribed")
+
+    no_recognizers.setattr(stt_mod, "client_for", no_network)
+    engine = await make_engine(
+        settings={"voice": {"stt": "deepgram"}, "models": {"planner": "gemini:gemini-3.8-flash"}}
+    )
+    host = await engine.host()
+    try:
+        started = await host.client.request("voice.start", {"mode": "push_to_talk", "language": "es"})
+        assert started["stt"] == "gemini"
+        stream = engine.app.voice.stream
+        assert stream is not None and isinstance(stream.stt, GeminiTranscriber)
+        await host.client.request("voice.stop", {"stream_id": started["stream_id"], "cancel": True})
+    finally:
+        await host.close()
+
+
+async def test_voice_start_without_a_recognizer_is_a_typed_error(
+    make_engine: EngineFactory, no_recognizers: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    engine = await make_engine(settings={"voice": {"stt": "deepgram"}})
+    host = await engine.host()
+    try:
+        with caplog.at_level(logging.DEBUG), pytest.raises(RpcError) as info:
+            await host.client.request("voice.start", {"mode": "push_to_talk"})
+        assert info.value.code == UNAVAILABLE
+        assert info.value.data == {"reason": "stt_unconfigured"}
+        assert "Deepgram has no API key" in info.value.message
+        assert engine.app.voice.stream is None
+        assert not [r for r in caplog.records if r.exc_info]  # a refusal, not a crash with a traceback
     finally:
         await host.close()
 
@@ -148,7 +267,7 @@ async def test_push_to_talk_starts_a_task(make_engine: EngineFactory, monkeypatc
         settings={"voice": {"stt": "whisper_server"}},
     )
     stt = FakeStt("Escribe hola en el documento")
-    monkeypatch.setattr(engine.app.voice, "_make_stt", lambda: stt)
+    monkeypatch.setattr(engine.app.voice, "_make_stt", lambda: Recognizer("whisper_server", stt))
     host = await engine.host()
     try:
         started = await host.client.request("voice.start", {"mode": "push_to_talk", "language": "es"})
@@ -173,7 +292,7 @@ async def test_push_to_talk_starts_a_task(make_engine: EngineFactory, monkeypatc
 async def test_cancelled_push_to_talk_is_discarded(make_engine: EngineFactory, monkeypatch: pytest.MonkeyPatch) -> None:
     engine = await make_engine(settings={"voice": {"stt": "whisper_server"}})
     stt = FakeStt("no debería oírse")
-    monkeypatch.setattr(engine.app.voice, "_make_stt", lambda: stt)
+    monkeypatch.setattr(engine.app.voice, "_make_stt", lambda: Recognizer("whisper_server", stt))
     host = await engine.host()
     try:
         stream_id = (await host.client.request("voice.start", {"mode": "push_to_talk"}))["stream_id"]
@@ -191,7 +310,7 @@ async def test_continuous_mode_requires_the_wake_word(
 ) -> None:
     engine = await make_engine(settings={"voice": {"stt": "whisper_server", "continuous_consent": True}})
     stt = FakeStt("y entonces le dije que copie el informe")
-    monkeypatch.setattr(engine.app.voice, "_make_stt", lambda: stt)
+    monkeypatch.setattr(engine.app.voice, "_make_stt", lambda: Recognizer("whisper_server", stt))
     host = await engine.host()
     try:
         stream_id = (await host.client.request("voice.start", {"mode": "continuous"}))["stream_id"]

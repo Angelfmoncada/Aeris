@@ -205,7 +205,14 @@ class RpcPeer:
             return
         if "error" in msg and isinstance(msg["error"], dict):
             err = msg["error"]
-            fut.set_exception(RpcError(int(err.get("code", INTERNAL_ERROR)), str(err.get("message", "error"))))
+            data = err.get("data")
+            fut.set_exception(
+                RpcError(
+                    int(err.get("code", INTERNAL_ERROR)),
+                    str(err.get("message", "error")),
+                    data if isinstance(data, dict) else None,
+                )
+            )
             return
         result = msg.get("result")
         method = self._pending_method.get(req_id, "")

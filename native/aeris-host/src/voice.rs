@@ -89,10 +89,16 @@ impl Voice {
     }
 }
 
+/// `HostError::Rpc::reason` when the microphone could not be opened.
+const REASON_MIC_UNAVAILABLE: &str = "microphone_unavailable";
+/// `HostError::Rpc::reason` when Aeris was stopped before the microphone opened.
+const REASON_STOPPED: &str = "stopped";
+
 fn forbidden() -> HostError {
     HostError::Rpc {
         code: FORBIDDEN,
         message: "the user has not allowed Aeris to use the microphone".into(),
+        reason: None,
     }
 }
 
@@ -106,6 +112,7 @@ fn interrupted(core: &Core) -> HostError {
         HostError::Rpc {
             code: UNAVAILABLE,
             message: "Aeris was stopped before the microphone opened".into(),
+            reason: Some(REASON_STOPPED.into()),
         }
     } else {
         forbidden()
@@ -214,6 +221,7 @@ async fn open(
             .map_err(|e| HostError::Rpc {
                 code: UNAVAILABLE,
                 message: format!("the microphone could not be opened: {}", e.message),
+                reason: Some(REASON_MIC_UNAVAILABLE.into()),
             })?;
     let pump = Pump {
         core: Arc::clone(core),

@@ -78,7 +78,7 @@ Ciclo de vida:
 | Action Executor | `engine/.../agent/executor.py` + `native/aeris-host/src/executor.rs` (⏳) + adaptadores | Seguridad, confirmación, frecuencia, traducción al cable, ejecución con guarda, resultado verificable |
 | Safety Engine | `engine/.../safety/` (`policy.py`, `rules.py`, `injection.py`) + `native/aeris-platform/src/` (`policy.rs`, `elements.rs`, `pixels.rs`, `keys.rs`) | Dos capas: políticas y riesgo en el motor; invariantes duras en el host ([`docs/security.md`](security.md)) |
 | Model Providers | `engine/.../providers/` | Adaptadores HTTP propios: OpenAI, Anthropic, Gemini, OpenRouter, Ollama, LM Studio, compatible OpenAI, mock. SSE, reintentos con `Retry-After`, pool por rol |
-| Speech Recognition | `engine/.../voice/stt.py`, `vad.py`, `audio.py`, `manager.py` | Deepgram (*streaming*), OpenAI, Whisper local (`faster-whisper`, opcional) y servidor Whisper. VAD por energía |
+| Speech Recognition | `engine/.../voice/stt.py`, `recognizers.py`, `vad.py`, `audio.py`, `manager.py` | Deepgram (*streaming*), OpenAI, Gemini, Whisper local (`faster-whisper`, opcional) y servidor Whisper. `recognizers.py` elige el que puede funcionar (ver `docs/protocol.md`). VAD por energía |
 | Speech Synthesis | `engine/.../voice/tts.py` + voz nativa en el host | OpenAI, ElevenLabs, Cartesia (PCM 24 kHz); voz nativa: SAPI (`win/speech.rs`) o AVSpeech (macOS) |
 | Audio Engine | `native/aeris-host` (⏳) | Micrófono y reproducción. A 2026-12-17 no tiene implementación ni dependencia de audio |
 | Memory | `engine/.../memory/store.py` | SQLite (WAL, `secure_delete`): tareas, pasos y mensajes **redactados**. No guarda capturas ni audio. Las preferencias **no** van aquí, sino en el TOML de configuración |

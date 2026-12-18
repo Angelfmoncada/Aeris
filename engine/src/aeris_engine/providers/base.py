@@ -102,7 +102,8 @@ class ProviderError(Exception):
 
 def kind_for_status(status: int, body: str = "") -> ErrorKind:
     low = body.lower()
-    if status in (401, 403):
+    # Gemini answers a wrong API key with 400 INVALID_ARGUMENT.
+    if status in (401, 403) or (status == 400 and ("api key not valid" in low or "api_key_invalid" in low)):
         return "auth"
     if status == 404:
         return "not_found"

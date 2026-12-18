@@ -226,8 +226,13 @@ Cómo se separa el input de Aeris del input físico:
   - `WDA_EXCLUDEFROMCAPTURE` en Windows (✅ verificado E2E con ventanas del testbed);
   - `sharingType = .none` en macOS (⛔ sin Mac).
 - **Voz continua**: exige `voice.continuous_consent = true` y que la frase vaya dirigida a Aeris
-  (palabra de activación `aeris`, o el juicio `is_addressed`). La voz está desactivada por
-  defecto (`stt = off`).
+  (palabra de activación `aeris`, o el juicio `is_addressed`).
+- **A dónde va la voz** (`engine/src/aeris_engine/voice/recognizers.py`): el micrófono solo se
+  abre cuando la persona lo pide. El audio va al reconocedor que nombra `VoiceStream.stt`, y la
+  UI lo muestra. Con `stt = auto` (por defecto) es el proveedor del modelo principal, que ya
+  recibe la pantalla, o Whisper local. Si el reconocedor elegido está en la nube y no tiene
+  clave, lo sustituye ese mismo proveedor. Una elección local (`whisper_local`,
+  `whisper_server`) nunca se sustituye por la nube. `stt = off` desactiva el reconocimiento.
 - **Historial** (`engine/src/aeris_engine/memory/store.py`):
   - SQLite con WAL y `secure_delete`, en `%LOCALAPPDATA%\Aeris\aeris.db`;
   - guarda tareas, pasos y mensajes **redactados**; **nunca** capturas ni audio;

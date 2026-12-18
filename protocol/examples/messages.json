@@ -14,7 +14,7 @@
   {"method": "task.list", "params": {"limit": 20}, "result": {"items": []}},
   {"method": "plan.approve", "params": {"task_id": "t_000002", "mode": "background"}, "result": {"task_id": "t_000003"}},
   {"method": "screen.describe", "params": {"question": "¿Qué error aparece?"}, "result": {"text": "Un cuadro de diálogo indica que el archivo no existe.", "frame_id": "f42"}},
-  {"method": "voice.start", "params": {"mode": "push_to_talk", "language": "auto", "sample_rate": 16000}, "result": {"stream_id": "v_0001"}},
+  {"method": "voice.start", "params": {"mode": "push_to_talk", "language": "auto", "sample_rate": 16000}, "result": {"stream_id": "v_0001", "stt": "gemini"}},
   {"method": "voice.stop", "params": {"stream_id": "v_0001"}, "result": {"ok": true}},
   {"method": "settings.get", "params": {}, "result": {"agent": {"default_mode": "background"}}},
   {"method": "settings.update", "params": {"patch": {"agent": {"max_steps": 30}}}, "result": {"agent": {"default_mode": "background", "max_steps": 30}}},

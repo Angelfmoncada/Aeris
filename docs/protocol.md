@@ -108,7 +108,7 @@ no.
 | `telemetry.summary` | host, control | `Empty` → `TelemetrySummary` | Latencias p50/p95 y recursos |
 | `task.pause` / `task.resume` | host | `TaskRef` → `OkResult` | Pausa o reanuda la tarea |
 | `plan.approve` | host | `PlanApproveParams` → `TaskRef` | Aprueba el plan de una tarea en modo `preview` y la ejecuta en `background` o `control` |
-| `voice.start` / `voice.stop` | host | `VoiceStartParams` → `VoiceStream` / `VoiceStopParams` → `OkResult` | Voz: `push_to_talk` o `continuous` |
+| `voice.start` / `voice.stop` | host | `VoiceStartParams` → `VoiceStream` / `VoiceStopParams` → `OkResult` | Voz: `push_to_talk` o `continuous`. `VoiceStream.stt` dice qué reconocedor transcribe (puede no ser el elegido; ver abajo). Sin ninguno utilizable: `-32008` con `data.reason = "stt_unconfigured"` |
 | `settings.get` / `settings.update` | host | `Empty` / `SettingsPatch` → `SettingsDoc` | Configuración (TOML) |
 | `secrets.set` / `secrets.delete` | host | `SecretSetParams` / `SecretRef` → `SecretStatus` | Guarda o borra una clave en el almacén del SO |
 | `secrets.status` | host | `Empty` → `SecretStatusList` | Solo `configured` y la fuente; **nunca** el valor |
@@ -130,6 +130,18 @@ Permisos de los clientes `control` (`engine/src/aeris_engine/server/handlers.py`
   (y nunca incluye el historial guardado), `task.cancel` devuelve `ok: false` y `session.status`
   omite `active_task` si la tarea activa es de la persona.
 - Sin host conectado, los métodos que lo necesitan responden `-32008 unavailable`.
+
+Reconocedor de voz de `voice.start` (`engine/src/aeris_engine/voice/recognizers.py`):
+
+- Se usa el elegido en `voice.stt` si puede funcionar: tiene su clave o está instalado. Si es
+  un servicio en la nube y no puede, lo sustituye el proveedor del modelo principal
+  (`models.planner`), si también transcribe (Gemini u OpenAI): ya recibe la pantalla y las
+  peticiones. Después, Whisper local, si está instalado. Una elección local (`whisper_local`,
+  `whisper_server`) nunca se sustituye por un servicio en la nube. Con `auto` (valor por
+  defecto) se empieza por el proveedor principal; con `off` no hay reconocimiento.
+- `VoiceStream.stt` dice cuál transcribe, para que la UI muestre a qué servicio va el audio.
+- Si ninguno puede funcionar, responde `-32008` con `data.reason = "stt_unconfigured"`, y el
+  mensaje remite a Ajustes → Voz.
 
 El estado de `ActionExecuteResult` puede ser `ok`, `failed`, `refused`, `stale`,
 `needs_control`, `blocked` (motor de seguridad) o `denied` (la persona no lo aprobó).

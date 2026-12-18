@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::future::Future;
 use std::pin::Pin;
 
+use aeris_protocol::rpc::RpcError;
 use aeris_protocol::{
     UiConfirmParams, UiConfirmResult, UiRequestControlParams, UiRequestControlResult,
 };
@@ -176,7 +177,14 @@ pub enum HostError {
     #[error("{0} cannot be called from the desktop UI")]
     ForbiddenMethod(String),
     #[error("{message}")]
-    Rpc { code: i64, message: String },
+    Rpc {
+        code: i64,
+        message: String,
+        /// Why, as a stable snake_case word the UI can key on (several causes share a code):
+        /// the engine's `data.reason`, such as "stt_unconfigured", or the host's own, such as
+        /// "microphone_unavailable" and "stopped" from voice.start.
+        reason: Option<String>,
+    },
     #[error("the engine did not answer in time")]
     Timeout,
     #[error("{0}")]
@@ -209,6 +217,39 @@ impl HostError {
             _ => None,
         }
     }
+
+    pub fn rpc_reason(&self) -> Option<&str> {
+        match self {
+            HostError::Rpc { reason, .. } => reason.as_deref(),
+            _ => None,
+        }
+    }
+
+    /// An error the engine answered a request with. Its `data.reason` is kept only when it is a
+    /// plain snake_case word: the UI keys on it, it is not text to show.
+    pub(crate) fn from_engine(error: RpcError) -> Self {
+        let reason = error
+            .data
+            .as_ref()
+            .and_then(|data| data.get("reason"))
+            .and_then(Value::as_str)
+            .filter(|reason| is_reason(reason))
+            .map(str::to_owned);
+        HostError::Rpc {
+            code: error.code,
+            message: error.message,
+            reason,
+        }
+    }
+}
+
+/// 1 to 64 characters: a lowercase ASCII letter, then lowercase letters, digits or `_`.
+fn is_reason(text: &str) -> bool {
+    text.len() <= 64
+        && text.starts_with(|c: char| c.is_ascii_lowercase())
+        && text
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
 }
 
 #[cfg(test)]
@@ -261,5 +302,41 @@ mod tests {
             Some(json!({"kind": "auto"}))
         );
         assert_eq!(HostError::Timeout.bridge_code(), "timeout");
+    }
+
+    #[test]
+    fn only_plain_engine_reasons_reach_the_ui() {
+        let refusal = |data: Option<Value>| {
+            HostError::from_engine(aeris_protocol::rpc::RpcError {
+                code: -32008,
+                message: "no speech recognizer".into(),
+                data,
+            })
+        };
+        let unconfigured = refusal(Some(json!({"reason": "stt_unconfigured"})));
+        assert_eq!(unconfigured.rpc_code(), Some(-32008));
+        assert_eq!(unconfigured.rpc_reason(), Some("stt_unconfigured"));
+        assert_eq!(unconfigured.to_string(), "no speech recognizer");
+        let odd = [
+            json!({"reason": "Stt"}),
+            json!({"reason": "a b"}),
+            json!({"reason": "<b>click</b>"}),
+            json!({"reason": "_x"}),
+            json!({"reason": "x".repeat(65)}),
+            json!({"reason": ""}),
+            json!({"reason": 7}),
+            json!("stt_unconfigured"),
+        ];
+        for data in odd {
+            assert_eq!(refusal(Some(data.clone())).rpc_reason(), None, "{data}");
+        }
+        assert_eq!(
+            refusal(Some(json!({"reason": "x".repeat(64)})))
+                .rpc_reason()
+                .map(str::len),
+            Some(64)
+        );
+        assert_eq!(refusal(None).rpc_reason(), None);
+        assert_eq!(HostError::Timeout.rpc_reason(), None);
     }
 }

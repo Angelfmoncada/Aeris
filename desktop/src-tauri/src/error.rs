@@ -55,6 +55,9 @@ pub struct BridgeError {
     pub message: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rpc_code: Option<i64>,
+    /// Why an `rpc_error` happened, as a stable word to key on (e.g. "stt_unconfigured").
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rpc_reason: Option<String>,
 }
 
 impl BridgeError {
@@ -63,6 +66,7 @@ impl BridgeError {
             code,
             message: clip(message.into(), MAX_MESSAGE_CHARS),
             rpc_code: None,
+            rpc_reason: None,
         }
     }
 
@@ -100,6 +104,7 @@ impl From<HostError> for BridgeError {
             code: BridgeErrorCode::from_host_code(error.bridge_code()),
             message: clip(error.to_string(), MAX_MESSAGE_CHARS),
             rpc_code: error.rpc_code(),
+            rpc_reason: error.rpc_reason().map(str::to_owned),
         }
     }
 }
@@ -140,6 +145,7 @@ mod tests {
         let rpc = BridgeError::from(HostError::Rpc {
             code: -32002,
             message: "the user has not allowed Aeris to use the microphone".into(),
+            reason: None,
         });
         assert_eq!(
             serde_json::to_value(&rpc).unwrap(),
@@ -147,6 +153,20 @@ mod tests {
                 "code": "rpc_error",
                 "message": "the user has not allowed Aeris to use the microphone",
                 "rpc_code": -32002
+            })
+        );
+        let unconfigured = BridgeError::from(HostError::Rpc {
+            code: -32008,
+            message: "Aeris has no speech recognizer it can use".into(),
+            reason: Some("stt_unconfigured".into()),
+        });
+        assert_eq!(
+            serde_json::to_value(&unconfigured).unwrap(),
+            json!({
+                "code": "rpc_error",
+                "message": "Aeris has no speech recognizer it can use",
+                "rpc_code": -32008,
+                "rpc_reason": "stt_unconfigured"
             })
         );
     }
@@ -204,6 +224,7 @@ mod tests {
             assert_eq!(bridge.code, code);
             assert_eq!(bridge.message, message);
             assert_eq!(bridge.rpc_code, None);
+            assert_eq!(bridge.rpc_reason, None);
         }
     }
 

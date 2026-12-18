@@ -78,7 +78,7 @@ Leyenda (la misma que [`docs/PROGRESS.md`](PROGRESS.md)):
 | Voz nativa (TTS) | SAPI (`ISpVoice`) en su propio hilo, ≤ 5000 caracteres (`win/speech.rs`) | 🟡 la API está verificada (lista voces); la salida audible no | AVSpeechSynthesizer | ⛔ |
 | Captura de micrófono | En `aeris-host` (en curso). No hay dependencia de audio en su `Cargo.toml` a 2026-12-17 | ⏳ | Ídem | ⏳ |
 | Reproducción de audio (TTS en la nube) | Ídem | ⏳ | Ídem | ⏳ |
-| STT y TTS en la nube o locales | Motor (Python): Deepgram, OpenAI, Whisper local o servidor; OpenAI, ElevenLabs, Cartesia | ✅ formato de red con pruebas simuladas (`test_speech_wire.py`, `test_voice.py`); 🟡 sin claves reales | El mismo motor | 🟡 |
+| STT y TTS en la nube o locales | Motor (Python): Deepgram, OpenAI, Gemini, Whisper local o servidor; OpenAI, ElevenLabs, Cartesia | ✅ formato de red con pruebas simuladas (`test_speech_wire.py`, `test_voice.py`); 🟡 sin claves reales | El mismo motor | 🟡 |
 
 ## Escritorio, empaquetado y distribución
 

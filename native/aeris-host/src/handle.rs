@@ -87,6 +87,7 @@ impl HostHandle {
                 return Err(HostError::Rpc {
                     code: FORBIDDEN,
                     message: "the user has not allowed Aeris to see the screen".into(),
+                    reason: None,
                 });
             }
             "task.resume" => {

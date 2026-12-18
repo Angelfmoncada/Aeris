@@ -235,8 +235,8 @@ class Handlers:
     # ------------------------------------------------------------------ voice
     async def voice_start(self, peer: RpcPeer, params: dict[str, Any]) -> dict[str, Any]:
         self._host()
-        stream_id = await self.app.voice.start(params["mode"], params.get("language"), params.get("sample_rate", 16000))
-        return {"stream_id": stream_id}
+        started = await self.app.voice.start(params["mode"], params.get("language"), params.get("sample_rate", 16000))
+        return {"stream_id": started.stream_id, "stt": started.stt}
 
     async def voice_stop(self, peer: RpcPeer, params: dict[str, Any]) -> dict[str, Any]:
         ok = await self.app.voice.stop(params["stream_id"], cancel=bool(params.get("cancel", False)))

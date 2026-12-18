@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 from collections.abc import Callable
 from typing import Any
@@ -15,7 +16,14 @@ from websockets.asyncio.server import ServerConnection, serve
 from aeris_engine.providers.base import ProviderError
 from aeris_engine.voice import stt as stt_mod
 from aeris_engine.voice import tts as tts_mod
-from aeris_engine.voice.stt import BatchTranscriber, DeepgramStream, LocalWhisper, SttResult
+from aeris_engine.voice.stt import (
+    BatchTranscriber,
+    DeepgramStream,
+    GeminiTranscriber,
+    LocalWhisper,
+    SttResult,
+    gemini_transcript,
+)
 from aeris_engine.voice.tts import CartesiaTts, ElevenLabsTts, OpenAITts
 
 KEY = "test-key-0123456789abcdef"
@@ -76,6 +84,97 @@ async def test_batch_transcription_errors(transport: Any) -> None:
 async def test_local_whisper_requires_16k() -> None:
     with pytest.raises(ProviderError):
         await LocalWhisper("tiny").transcribe(PCM, 48000, None)
+
+
+GEMINI = "https://generativelanguage.googleapis.com/v1beta"
+
+
+def gemini_reply(*parts: dict[str, Any]) -> dict[str, Any]:
+    return {"candidates": [{"content": {"role": "model", "parts": list(parts)}, "finishReason": "STOP"}]}
+
+
+async def test_gemini_transcription_wire(transport: Any) -> None:
+    seen = transport(lambda r: httpx.Response(200, json=gemini_reply({"text": " Abre el bloc de notas "})))
+    stt = GeminiTranscriber(GEMINI + "/", KEY, ["gemini-3.5-transcribe"])
+    assert stt.streaming is False
+    result = await stt.transcribe(PCM, 16000, "es")
+    assert result == SttResult("Abre el bloc de notas", True, "es", True)
+    request = seen[0]
+    assert request.method == "POST"
+    assert str(request.url) == f"{GEMINI}/models/gemini-3.5-transcribe:generateContent"
+    assert request.headers["x-goog-api-key"] == KEY
+    assert KEY not in str(request.url)  # the key never goes in the URL, where proxies log it
+    body = json.loads(request.content)
+    (part,) = body["contents"][0]["parts"]
+    assert part["inline_data"]["mime_type"] == "audio/wav"
+    assert base64.b64decode(part["inline_data"]["data"]).startswith(b"RIFF")
+    assert body["generationConfig"] == {"audioTranscriptionConfig": {"mode": "SMART", "languageCodes": ["es"]}}
+
+    await stt.transcribe(PCM, 16000, None)  # no language: the model detects it
+    assert json.loads(seen[1].content)["generationConfig"] == {"audioTranscriptionConfig": {"mode": "SMART"}}
+
+
+async def test_gemini_transcription_falls_back_to_a_general_model(transport: Any) -> None:
+    def reply(request: httpx.Request) -> httpx.Response:
+        if "transcribe" in request.url.path:
+            return httpx.Response(
+                404, json={"error": {"code": 404, "message": "model not found", "status": "NOT_FOUND"}}
+            )
+        return httpx.Response(200, json=gemini_reply({"text": "pensando...", "thought": True}, {"text": "copia esto"}))
+
+    seen = transport(reply)
+    stt = GeminiTranscriber(GEMINI, KEY, ["gemini-3.5-transcribe", "gemini-3.8-flash"])
+    result = await stt.transcribe(PCM, 16000, "es")
+    assert result.text == "copia esto"  # the thought part is not the transcript
+    assert [r.url.path for r in seen] == [
+        "/v1beta/models/gemini-3.5-transcribe:generateContent",
+        "/v1beta/models/gemini-3.8-flash:generateContent",
+    ]
+    body = json.loads(seen[1].content)
+    instruction, audio = body["contents"][0]["parts"]
+    assert instruction["text"].startswith("Transcribe the speech") and "code es" in instruction["text"]
+    assert audio["inline_data"]["mime_type"] == "audio/wav"
+    assert body["generationConfig"]["temperature"] == 0.0
+
+
+async def test_gemini_transcription_errors(transport: Any) -> None:
+    seen = transport(lambda r: httpx.Response(403, json={"error": {"code": 403, "message": "permission denied"}}))
+    stt = GeminiTranscriber(GEMINI, KEY, ["gemini-3.5-transcribe", "gemini-3.8-flash"])
+    with pytest.raises(ProviderError) as refused:
+        await stt.transcribe(PCM, 16000, None)
+    assert refused.value.kind == "auth" and len(seen) == 1  # a refused key is not tried on another model
+
+    invalid = {
+        "error": {
+            "code": 400,
+            "message": "API key not valid. Please pass a valid API key.",
+            "status": "INVALID_ARGUMENT",
+        }
+    }
+    seen = transport(lambda r: httpx.Response(400, json=invalid))
+    with pytest.raises(ProviderError) as bad_key:
+        await stt.transcribe(PCM, 16000, None)
+    assert bad_key.value.kind == "auth" and len(seen) == 1
+    assert KEY not in str(bad_key.value)
+
+    with pytest.raises(ProviderError) as missing:
+        GeminiTranscriber(GEMINI, None, ["gemini-3.5-transcribe"])
+    assert missing.value.kind == "auth"
+    # Model names go into the URL path: anything but a plain name is dropped.
+    assert GeminiTranscriber(GEMINI, KEY, ["../keys", "a b", "", "gemini-3.8-flash"]).models == ["gemini-3.8-flash"]
+    assert GeminiTranscriber(GEMINI, KEY, ["x?y"]).models == ["gemini-3.5-transcribe"]
+
+
+def test_gemini_transcript_parsing() -> None:
+    words = {"audioTranscription": {"words": [{"word": "hola"}, {"word": " mundo "}, "noise"]}}
+    assert gemini_transcript(gemini_reply(words)) == "hola mundo"
+    assert gemini_transcript(gemini_reply({"text": "uno"}, {"text": "dos"})) == "uno dos"
+    assert gemini_transcript({"candidates": []}) == ""
+    assert gemini_transcript({"candidates": [{"finishReason": "STOP"}]}) == ""  # nobody spoke
+    assert gemini_transcript("not json") == ""
+    with pytest.raises(ProviderError) as blocked:
+        gemini_transcript({"promptFeedback": {"blockReason": "SAFETY"}})
+    assert blocked.value.kind == "content_filter"
 
 
 async def _collect(engine: Any, text: str = "Hola", language: str | None = "es") -> bytes:
