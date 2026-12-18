@@ -113,6 +113,10 @@ pub(crate) struct Core {
     pub privacy: watch::Sender<Privacy>,
     /// Serializes arming/disarming the input monitor (blocking calls).
     monitor_lock: Mutex<()>,
+    /// The microphone stream, if one is open.
+    pub voice: crate::voice::Voice,
+    /// Engine speech being played.
+    pub speaker: crate::speaker::Speaker,
 }
 
 impl Core {
@@ -152,6 +156,8 @@ impl Core {
             stops,
             privacy,
             monitor_lock: Mutex::new(()),
+            voice: crate::voice::Voice::default(),
+            speaker: crate::speaker::Speaker::default(),
         }
     }
 
@@ -302,6 +308,11 @@ impl Core {
         kind: InterruptKind,
         label: &str,
     ) {
+        // The engine only sees `kind` (the UI button and the tray also send stop_hotkey), so the
+        // host log is where the real source of a stop shows.
+        tracing::info!(source = label, task = task.as_deref(), "emergency stop");
+        // Silence first: cutting speech does not wait for the blocking release below.
+        self.speaker.cut(None);
         let desktop = Arc::clone(&self.desktop);
         let released = tokio::task::spawn_blocking(move || {
             desktop.stop_speaking();
@@ -310,6 +321,7 @@ impl Core {
         .await
         .unwrap_or_default();
         let _ = self.stops.send(Stop::All);
+        crate::voice::abort(self).await;
         self.disarm_if_idle().await;
         let interrupt = UserInterrupt {
             kind,
@@ -428,6 +440,10 @@ impl Core {
             s.sent_state.clear();
         });
         let _ = self.stops.send(Stop::All);
+        self.speaker.cut(None);
+        // The next engine numbers its speech streams from the start again.
+        self.speaker.reset();
+        crate::voice::abort(self).await;
         let desktop = Arc::clone(&self.desktop);
         let _ = tokio::task::spawn_blocking(move || desktop.release_all()).await;
         self.disarm_if_idle().await;

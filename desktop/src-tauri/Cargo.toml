@@ -23,6 +23,8 @@ tauri-build = { version = "2.8.1", features = [] }
 [dependencies]
 aeris-protocol.workspace = true
 aeris-host.workspace = true
+# Same shortcut parser the host registers with (`KeyCombo`), so both sides accept the same combos.
+aeris-platform.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true

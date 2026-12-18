@@ -153,6 +153,9 @@ class VoiceManager:
         self.stream: MicStream | None = None
         self._speech: asyncio.Task[None] | None = None
         self._speech_id: str | None = None
+        # The last speech handed to the host. Streaming ends long before playback does, so the
+        # host may still be playing it: stop_speaking() always tells the host to stop it.
+        self._played_id: str | None = None
 
     @property
     def settings(self) -> Settings:
@@ -274,6 +277,8 @@ class VoiceManager:
         lang = None if language in ("", "auto") else language
         if v.tts == "native":
             if host.has("speech.native"):
+                # An id for audio.stop, so barge-in and stops also silence the system voice.
+                self._played_id = self._tts_ids.next()
                 with suppress(RpcError):
                     await host.speak_native(text, lang)
             return
@@ -286,6 +291,7 @@ class VoiceManager:
             return
         speech_id = self._tts_ids.next()
         self._speech_id = speech_id
+        self._played_id = speech_id
         self._speech = asyncio.create_task(self._play(engine, speech_id, text, lang))
 
     async def _play(self, engine: Any, speech_id: str, text: str, language: str | None) -> None:
@@ -319,8 +325,8 @@ class VoiceManager:
                         await self.app.emit("agent.status", {"state": "idle"})
 
     async def stop_speaking(self) -> None:
-        task, speech_id = self._speech, self._speech_id
-        self._speech, self._speech_id = None, None
+        task, speech_id = self._speech, self._speech_id or self._played_id
+        self._speech, self._speech_id, self._played_id = None, None, None
         if task is not None and not task.done():
             task.cancel()
             with suppress(asyncio.CancelledError, Exception):

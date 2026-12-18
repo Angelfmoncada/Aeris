@@ -1,6 +1,6 @@
 # Avisos de terceros
 
-Aeris es software propietario (`LicenseRef-Aeris-Proprietary`). Usa componentes de terceros
+Aeris se publica bajo la licencia MIT (ver [`LICENSE`](LICENSE)). Usa componentes de terceros
 bajo sus propias licencias, que se listan aquí. **Este archivo es el único lugar del repositorio
 con atribuciones a terceros** (ver `CLAUDE.md`).
 
@@ -14,11 +14,12 @@ solo se reimplementaron ideas. Por eso no aparecen aquí.
 |---|---|
 | Rust | `cargo metadata --format-version 1 --locked --offline` sobre el workspace raíz. Licencia = campo `license` (SPDX) de cada crate en `Cargo.lock` |
 | Python | Metadatos de los paquetes instalados en el venv del motor (`importlib.metadata`). Los extras no instalados se toman de `engine/uv.lock`, y su licencia queda **sin verificar localmente** |
-| Frontend | Pendiente (sección 6) |
+| Frontend | Recorrido de `dependencies` desde `desktop/package.json` sobre `desktop/node_modules`; licencia = campo `license` de cada paquete (sección 6) |
 
 Antes de distribuir un instalador hay que:
 
 - regenerar esta lista;
+- incluir el `LICENSE` de Aeris en el paquete (por ejemplo con `bundle.licenseFile` de Tauri);
 - incluir los textos completos de las licencias en el paquete;
 - revisar las licencias marcadas "sin verificar localmente".
 
@@ -39,46 +40,65 @@ Ese trabajo pertenece a la Fase 12, "Instaladores y preparación para producció
 | `hex` | 0.4.3 | MIT OR Apache-2.0 | |
 | `image` | 0.25.10 | MIT OR Apache-2.0 | Codificación de capturas |
 | `tracing` | 0.1.45 | MIT | |
+| `tracing-subscriber` | 0.3.24 | MIT | Logs de la shell de escritorio |
+| `tokio` | 1.54.2 | MIT | `aeris-host` y shell de escritorio |
+| `tokio-tungstenite` | 0.30.0 | MIT | `aeris-host` |
+| `futures-util` | 0.3.34 | MIT OR Apache-2.0 | `aeris-host` |
+| `getrandom` | 0.4.4 | MIT OR Apache-2.0 | `aeris-host` |
 | `windows` | 0.101.0 | MIT OR Apache-2.0 | Solo en Windows |
 | `windows-core` | 0.101.0 | MIT OR Apache-2.0 | Solo en Windows |
-| `tokio` | 1.54.2 | MIT | `aeris-host` (en desarrollo) |
-| `tokio-tungstenite` | 0.30.0 | MIT | `aeris-host` (en desarrollo) |
-| `futures-util` | 0.3.34 | MIT OR Apache-2.0 | `aeris-host` (en desarrollo) |
-| `getrandom` | 0.4.4 | MIT OR Apache-2.0 | `aeris-host` (en desarrollo) |
+| `tauri` | 2.13.1 | Apache-2.0 OR MIT | Shell de escritorio |
+| `tauri-build` | 2.8.1 | Apache-2.0 OR MIT | Solo en compilación |
+| `tauri-plugin-single-instance` | 2.5.5 | Apache-2.0 OR MIT | Shell de escritorio |
+| `sys-locale` | 0.3.2 | MIT OR Apache-2.0 | Idioma del sistema |
+| `objc2` | 0.6.5 | MIT | Solo en macOS |
+| `objc2-foundation` | 0.3.2 | MIT | Solo en macOS |
+| `objc2-app-kit`, `objc2-application-services`, `objc2-avf-audio`, `objc2-core-foundation`, `objc2-core-graphics`, `objc2-screen-capture-kit` | 0.3.2 | Zlib OR Apache-2.0 OR MIT | Solo en macOS. Se elige MIT/Apache-2.0 |
+| `block2` | 0.6.2 | MIT | Solo en macOS |
+| `dispatch2` | 0.3.1 | Zlib OR Apache-2.0 OR MIT | Solo en macOS. Se elige MIT/Apache-2.0 |
+| `libc` | 0.2.191 | MIT OR Apache-2.0 | Solo en macOS |
 | `jsonschema` | 0.66.1 | MIT | Solo pruebas; no se distribuye |
 
 ### 1.2 Árbol transitivo
 
-El árbol transitivo tiene 98 crates (dependencias normales y de build, todos los *targets*):
+El árbol transitivo tiene 465 crates: dependencias normales y de build de todos los *targets*,
+incluidos los de Linux y macOS (2026-12-17, `Cargo.lock` con la shell de escritorio y el
+adaptador de macOS). Cada instalador lleva solo el subconjunto de su sistema, y parte de estos
+crates solo se usa al compilar.
 
 | Licencia | Crates |
 |---|---|
-| `MIT OR Apache-2.0` | 67 |
-| `MIT` | 12 |
-| `Apache-2.0 OR MIT` | 5 |
-| Otras (tabla siguiente) | 14 |
+| `MIT OR Apache-2.0` (en cualquier orden) | 262 |
+| `MIT` | 113 |
+| `Apache-2.0` (`tao`, `sync_wrapper`) | 2 |
+| Otras (tabla siguiente) | 88 |
 
 Licencias distintas de MIT/Apache-2.0:
 
-| Crate | Versión | Licencia | Obligación práctica |
-|---|---|---|---|
-| `adler2` | 2.0.1 | 0BSD OR MIT OR Apache-2.0 | Se elige MIT/Apache-2.0 |
-| `bytemuck` | 1.25.2 | Zlib OR Apache-2.0 OR MIT | Se elige MIT/Apache-2.0 |
-| `byteorder-lite` | 0.1.0 | Unlicense OR MIT | Se elige MIT |
-| `memchr` | 2.8.4 | Unlicense OR MIT | Se elige MIT |
-| `miniz_oxide` | 0.9.1 y 0.8.9 | MIT OR Zlib OR Apache-2.0 | Se elige MIT/Apache-2.0 |
-| `moxcms` | 0.8.2 | BSD-3-Clause OR Apache-2.0 | Se elige Apache-2.0 o se incluye el aviso BSD |
-| `pxfm` | 0.2.2 | BSD-3-Clause OR Apache-2.0 | Ídem |
-| `r-efi` | 7.2.0 | MIT OR Apache-2.0 OR LGPL-2.1-or-later | Se elige MIT/Apache-2.0 (solo *targets* UEFI) |
-| `unicode-ident` | 1.0.27 | (MIT OR Apache-2.0) AND Unicode-3.0 | Hay que incluir también el aviso Unicode-3.0 |
-| `wasi` | 0.11.1 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | Se elige MIT/Apache-2.0 (solo *targets* WASI) |
-| `zlib-rs` | 0.6.10 | Zlib | Conservar el aviso de copyright |
-| `zune-core` | 0.5.5 | MIT OR Apache-2.0 OR Zlib | Se elige MIT/Apache-2.0 |
-| `zune-jpeg` | 0.5.17 | MIT OR Apache-2.0 OR Zlib | Se elige MIT/Apache-2.0 |
+| Crates | Licencia | Obligación práctica |
+|---|---|---|
+| `objc2-*` (27 crates, incluidos los que trae Tauri), `dispatch2`, `bytemuck` | Zlib OR Apache-2.0 OR MIT | Se elige MIT/Apache-2.0 |
+| `raw-window-handle`, `static_vcruntime`, `zune-core`, `zune-jpeg`, `miniz_oxide` (0.8.9 y 0.9.1) | MIT OR Apache-2.0 OR Zlib | Se elige MIT/Apache-2.0 |
+| `aho-corasick`, `byteorder`, `byteorder-lite`, `memchr`, `same-file`, `walkdir`, `winapi-util` | Unlicense OR MIT | Se elige MIT |
+| `adler2` | 0BSD OR MIT OR Apache-2.0 | Se elige MIT/Apache-2.0 |
+| `num_enum`, `num_enum_derive` | BSD-3-Clause OR MIT OR Apache-2.0 | Se elige MIT/Apache-2.0 |
+| `brotli-decompressor` | BSD-3-Clause OR MIT | Se elige MIT |
+| `moxcms`, `pxfm` | BSD-3-Clause OR Apache-2.0 | Se elige Apache-2.0 o se incluye el aviso BSD |
+| `dunce` | CC0-1.0 OR MIT-0 OR Apache-2.0 | Sin obligación de aviso (MIT-0 o CC0) |
+| `rustix`, `linux-raw-sys`, `wasi`, `wasip2`, `wit-bindgen` | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | Se elige MIT/Apache-2.0 |
+| `target-lexicon` | Apache-2.0 WITH LLVM-exception | Solo al compilar en Linux. Incluir el texto de Apache-2.0 si llegara a distribuirse |
+| `r-efi` (5.3.0 y 7.2.0) | MIT OR Apache-2.0 OR LGPL-2.1-or-later | Se elige MIT/Apache-2.0 (solo *targets* UEFI) |
+| `dpi` | Apache-2.0 AND MIT | Incluir ambos avisos |
+| `brotli` | BSD-3-Clause AND MIT | Incluir ambos avisos |
+| `alloc-no-stdlib`, `alloc-stdlib` | BSD-3-Clause | Incluir el aviso de copyright y la licencia |
+| `libloading` | ISC | Incluir el aviso (solo Linux, vía el icono de bandeja) |
+| `unicode-ident` | (MIT OR Apache-2.0) AND Unicode-3.0 | Incluir también el aviso Unicode-3.0 |
+| `icu_*` (7 crates), `litemap`, `potential_utf`, `tinystr`, `writeable`, `yoke`, `yoke-derive`, `zerofrom`, `zerofrom-derive`, `zerotrie`, `zerovec`, `zerovec-derive` | Unicode-3.0 | Incluir el aviso Unicode-3.0 |
+| `foldhash`, `zlib-rs` | Zlib | Conservar el aviso de copyright |
+| `cssparser`, `cssparser-macros`, `dtoa-short`, `selectors`, `option-ext` | **MPL-2.0** | Copyleft por archivo. Se usan sin modificar (los cuatro primeros los usan las utilidades de compilación de Tauri; `option-ext` llega al binario vía `dirs`). Al distribuir hay que incluir la licencia e indicar dónde obtener su código fuente (crates.io). Si se modificaran, esos archivos tendrían que publicarse bajo MPL-2.0 |
 
-**Pendiente:** las dependencias `objc2*`, `block2`, `dispatch2` y `libc` del adaptador macOS.
-Se registrarán cuando el crate entre en el workspace y en `Cargo.lock`. Lo mismo vale para
-`tauri` y sus dependencias cuando exista `desktop/src-tauri`.
+Los textos completos de estas licencias se incluirán en los instaladores (Fase 12; ver la lista
+del inicio).
 
 ## 2. Python (Aeris Engine)
 
@@ -187,23 +207,24 @@ usada al empaquetar.**
 
 | Componente | Versión | Licencia | Estado |
 |---|---|---|---|
-| Tauri 2 (crates del shell) | Pendiente: `desktop/src-tauri` en desarrollo | MIT OR Apache-2.0, según declara el proyecto | Pendiente |
-| `@tauri-apps/api` | 2.13.0 (declarada en `desktop/package.json`) | MIT OR Apache-2.0, según declara el proyecto | Pendiente de verificar |
+| Tauri 2 (crates del shell) | `tauri` 2.13.1, `tauri-build` 2.8.1, `tauri-plugin-single-instance` 2.5.5 | Apache-2.0 OR MIT | Verificada en `Cargo.lock` (sección 1) |
+| `@tauri-apps/api` | 2.13.0 | Apache-2.0 OR MIT | Verificada (sección 6) |
 | Microsoft Edge WebView2 Runtime | Componente del sistema (159.0.4402.55 en la máquina de desarrollo) | Términos de Microsoft | Aeris no lo redistribuye. Si el instalador llegara a incluir el *bootstrapper* o el runtime, se aplicarán los términos de distribución de Microsoft |
 | WKWebView (macOS) | Componente del sistema | Términos de Apple | No se redistribuye |
 
 ## 6. Desktop (frontend)
 
-**PENDIENTE.** Esta sección se completará a partir de `desktop/pnpm-lock.yaml` cuando el
-frontend fije sus dependencias. Incluirá todas las dependencias de ejecución, directas y
-transitivas, con versión y licencia.
+Dependencias de ejecución que quedan dentro del bundle de la webview, directas y transitivas.
+Se obtuvieron el 2026-12-17 recorriendo `dependencies` desde `desktop/package.json` sobre
+`desktop/node_modules` (versiones fijadas en `desktop/pnpm-lock.yaml`). La licencia es el campo
+`license` de cada `package.json`, y los archivos de licencia se comprobaron en cada paquete.
 
-A 2026-12-17, `desktop/package.json` declara estas dependencias de ejecución (licencias sin
-verificar):
+| Paquete | Versión | Licencia | Archivo de licencia | Notas |
+|---|---|---|---|---|
+| `@tauri-apps/api` | 2.13.0 | Apache-2.0 OR MIT | `LICENSE-APACHE-2.0`, `LICENSE-MIT` | Directa |
+| `react` | 19.3.1 | MIT | `LICENSE` | Directa |
+| `react-dom` | 19.3.1 | MIT | `LICENSE` | Directa |
+| `scheduler` | 0.28.0 | MIT | `LICENSE` | Vía `react-dom` |
 
-- `@tauri-apps/api` 2.13.0
-- `react` 19.3.1
-- `react-dom` 19.3.1
-
-Las dependencias de desarrollo (Vite, TypeScript, Vitest, Testing Library, jsdom) no se
-distribuyen.
+Las dependencias de desarrollo no se distribuyen: Vite, TypeScript, Vitest, Testing Library,
+jsdom, `@tauri-apps/cli` y los tipos `@types/*`.

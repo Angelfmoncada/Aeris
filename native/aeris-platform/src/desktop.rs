@@ -8,6 +8,9 @@ use aeris_protocol::{
     WindowCommand, WindowInfo,
 };
 
+use crate::audio::{AudioDevice, MicSink, MicStream, SpeakerStream};
+#[cfg(doc)]
+use crate::audio::{MIC_RATES, SPEAKER_RATES};
 use crate::elements::ElementProbe;
 use crate::keys::KeyCombo;
 use crate::pixels::Bgra;
@@ -21,8 +24,11 @@ pub enum ErrorKind {
     Unsupported,
     Disabled,
     PasswordField,
-    /// The OS refused (UIPI, protected content, permissions).
+    /// The OS refused this target (UIPI, protected content).
     Denied,
+    /// The OS privacy settings have not given Aeris a permission it needs (macOS
+    /// Accessibility, Screen Recording or Microphone; Windows microphone access).
+    PermissionDenied,
     Timeout,
     LaunchFailed,
     Os,
@@ -64,6 +70,7 @@ impl PlatformError {
             ErrorKind::Disabled => ActErrorCode::ElementDisabled,
             ErrorKind::PasswordField => ActErrorCode::PasswordField,
             ErrorKind::Denied => ActErrorCode::ElevatedTarget,
+            ErrorKind::PermissionDenied => ActErrorCode::PermissionDenied,
             ErrorKind::Timeout => ActErrorCode::Timeout,
             ErrorKind::LaunchFailed => ActErrorCode::LaunchFailed,
             ErrorKind::Os => ActErrorCode::PlatformError,
@@ -182,4 +189,62 @@ pub trait Desktop: Send + Sync {
         rate: Option<f64>,
     ) -> Result<()>;
     fn stop_speaking(&self);
+
+    // ---------------------------------------------------------------- microphone
+    /// The microphones the user can choose. An error means this adapter cannot record at all.
+    fn microphones(&self) -> Result<Vec<AudioDevice>> {
+        Err(PlatformError::unsupported(
+            "this platform cannot record from the microphone yet",
+        ))
+    }
+    /// Start recording mono 16-bit PCM at `sample_rate` (one of [`MIC_RATES`]) from a device
+    /// (`None`: the system default) and hand it to `sink`. Returns once the device records.
+    /// The host calls this only with the user's consent and while its microphone indicator
+    /// shows; the operating system's own privacy settings still apply and are never bypassed.
+    fn open_microphone(
+        &self,
+        device_id: Option<&str>,
+        sample_rate: u32,
+        sink: MicSink,
+    ) -> Result<Box<dyn MicStream>> {
+        let _ = (device_id, sample_rate, sink);
+        Err(PlatformError::unsupported(
+            "this platform cannot record from the microphone yet",
+        ))
+    }
+
+    // ---------------------------------------------------------------- speaker
+    /// The speakers (audio outputs) the user can choose. An error means this adapter cannot play
+    /// streamed speech at all.
+    fn speakers(&self) -> Result<Vec<AudioDevice>> {
+        Err(PlatformError::unsupported(
+            "this platform cannot play streamed speech yet",
+        ))
+    }
+    /// Open a device (`None`: the system default) to play mono 16-bit PCM at `sample_rate` (one
+    /// of [`SPEAKER_RATES`]). Returns once the device is ready; audio is queued with
+    /// [`SpeakerStream::play`].
+    fn open_speaker(
+        &self,
+        device_id: Option<&str>,
+        sample_rate: u32,
+    ) -> Result<Box<dyn SpeakerStream>> {
+        let _ = (device_id, sample_rate);
+        Err(PlatformError::unsupported(
+            "this platform cannot play streamed speech yet",
+        ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_missing_os_permission_is_not_reported_as_an_elevated_target() {
+        let missing = PlatformError::new(ErrorKind::PermissionDenied, "allow Accessibility");
+        assert_eq!(missing.code(), ActErrorCode::PermissionDenied);
+        let uipi = PlatformError::new(ErrorKind::Denied, "the window runs as administrator");
+        assert_eq!(uipi.code(), ActErrorCode::ElevatedTarget);
+    }
 }

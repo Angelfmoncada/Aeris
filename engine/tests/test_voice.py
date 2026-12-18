@@ -237,11 +237,44 @@ async def test_spoken_reply_streams_audio_and_barge_in_stops_it(
         await host.close()
 
 
+async def until(predicate: Any, timeout: float = 5.0) -> None:
+    """Wait for background streaming instead of sleeping a fixed time (slow CI machines)."""
+    async with asyncio.timeout(timeout):
+        while not predicate():
+            await asyncio.sleep(0.01)
+
+
+async def test_barge_in_stops_a_reply_that_already_finished_streaming(
+    make_engine: EngineFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    engine = await make_engine(settings={"voice": {"tts": "openai", "speak_replies": True}})
+    monkeypatch.setattr(engine.app.voice, "_make_tts", FakeTts)
+    host = await engine.host()
+    try:
+        await engine.app.voice.speak("Hola, ya terminé.", "es")
+        # Streaming is faster than playback: the host may still be playing the whole reply.
+        await until(lambda: bool(host.audio_out) and host.audio_out[-1]["last"] is True)
+        stream_id = host.audio_out[0]["stream_id"]
+        await engine.app.voice.on_speech_start()
+        await until(lambda: bool(host.methods("audio.stop")))
+        assert host.methods("audio.stop") == [{"stream_id": stream_id}]
+        await engine.app.voice.on_speech_start()
+        await asyncio.sleep(0.05)
+        assert len(host.methods("audio.stop")) == 1  # nothing left to stop
+    finally:
+        await host.close()
+
+
 async def test_native_speech_uses_the_host(make_engine: EngineFactory) -> None:
     engine = await make_engine(settings={"voice": {"tts": "native", "speak_replies": True}})
     host = await engine.host()
     try:
         await engine.app.voice.speak("Listo.", "es")
         assert host.spoken == ["Listo."]
+        # The user talks over it: the host is told to stop the system voice too.
+        await engine.app.voice.on_speech_start()
+        await asyncio.sleep(0.05)
+        stops = host.methods("audio.stop")
+        assert len(stops) == 1 and stops[0]["stream_id"].startswith("tts")
     finally:
         await host.close()

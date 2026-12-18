@@ -1,12 +1,19 @@
-//! The Windows implementation of [`Desktop`]: GDI capture, UI Automation, SendInput, low-level
-//! hooks and hotkeys, the shell launcher and SAPI speech.
+//! The Windows implementation of [`Desktop`]: screen capture (Desktop Duplication, Windows
+//! Graphics Capture, GDI fallback), WASAPI microphone and speaker, UI Automation, SendInput,
+//! low-level hooks and hotkeys, the shell launcher and SAPI speech.
 
+mod audio;
 mod capture;
+mod capture_dxgi;
+mod capture_gdi;
+mod capture_wgc;
+mod d3d;
 mod display;
 mod events;
 mod input;
 mod launch;
 mod process;
+mod speaker;
 mod speech;
 mod uia;
 mod util;
@@ -14,7 +21,8 @@ mod variant;
 mod wnd;
 
 use aeris_platform::{
-    Bgra, Desktop, ElementOp, ElementProbe, EventSink, KeyCombo, PlatformError, TreeLimits,
+    AudioDevice, Bgra, Desktop, ElementOp, ElementProbe, EventSink, KeyCombo, MicSink, MicStream,
+    PlatformError, SpeakerStream, TreeLimits,
 };
 use aeris_protocol::{
     ActVia, Display, ElementSnapshot, MouseButton, Point, Rect, ScrollDirection, WindowCommand,
@@ -37,6 +45,8 @@ pub struct WindowsDesktop {
     events: events::EventThread,
     speech: speech::Speech,
     launcher: launch::Launcher,
+    /// Screen and window capture (Desktop Duplication, Windows Graphics Capture, GDI fallback).
+    capturer: capture::Capturer,
     /// Integrity level of Aeris itself: windows above it are never sent input (UIPI).
     own_integrity: Option<u32>,
 }
@@ -53,6 +63,7 @@ impl WindowsDesktop {
             events: events::EventThread::start()?,
             speech: speech::Speech::new(),
             launcher: launch::Launcher::default(),
+            capturer: capture::Capturer::start(),
             own_integrity: process::own_integrity(),
         })
     }
@@ -88,11 +99,11 @@ impl Desktop for WindowsDesktop {
     }
 
     fn capture(&self, region: Rect) -> Result<Bgra> {
-        capture::capture_region(region)
+        self.capturer.region(region)
     }
 
     fn capture_window(&self, window_id: &str) -> Result<(Bgra, Rect)> {
-        capture::capture_window(wnd::resolve(window_id)?)
+        self.capturer.window(wnd::resolve(window_id)?)
     }
 
     fn windows(&self) -> Result<Vec<WindowInfo>> {
@@ -231,5 +242,30 @@ impl Desktop for WindowsDesktop {
 
     fn stop_speaking(&self) {
         self.speech.stop();
+    }
+
+    fn microphones(&self) -> Result<Vec<AudioDevice>> {
+        audio::microphones()
+    }
+
+    fn open_microphone(
+        &self,
+        device_id: Option<&str>,
+        sample_rate: u32,
+        sink: MicSink,
+    ) -> Result<Box<dyn MicStream>> {
+        Ok(Box::new(audio::open(device_id, sample_rate, sink)?))
+    }
+
+    fn speakers(&self) -> Result<Vec<AudioDevice>> {
+        speaker::speakers()
+    }
+
+    fn open_speaker(
+        &self,
+        device_id: Option<&str>,
+        sample_rate: u32,
+    ) -> Result<Box<dyn SpeakerStream>> {
+        Ok(Box::new(speaker::open(device_id, sample_rate)?))
     }
 }

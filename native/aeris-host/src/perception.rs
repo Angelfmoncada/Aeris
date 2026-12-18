@@ -58,7 +58,7 @@ pub(crate) struct Baseline {
 pub(crate) fn platform_rpc(e: PlatformError) -> RpcError {
     let code = match e.kind {
         ErrorKind::NotFound | ErrorKind::Stale => NOT_FOUND,
-        ErrorKind::Denied | ErrorKind::PasswordField => FORBIDDEN,
+        ErrorKind::Denied | ErrorKind::PermissionDenied | ErrorKind::PasswordField => FORBIDDEN,
         ErrorKind::Timeout => TIMEOUT,
         ErrorKind::Unsupported => UNAVAILABLE,
         ErrorKind::Disabled | ErrorKind::LaunchFailed | ErrorKind::Os => INTERNAL_ERROR,
@@ -486,29 +486,43 @@ pub(crate) async fn settle(core: &Arc<Core>, params: Value) -> Result<Value, Rpc
 }
 
 /// Full host.state (foreground details only with screen consent).
+/// What the engine may learn about a window it is told about (host.state, act results):
+/// nothing without screen consent, nothing about Aeris's own windows, and no title or
+/// executable path for an excluded app (its process name stays, so the engine can refuse it).
+pub(crate) fn visible_window(
+    screen: bool,
+    policy: &HostPolicy,
+    window: Option<WindowInfo>,
+) -> Option<WindowInfo> {
+    let mut w = window.filter(|_| screen)?;
+    if policy.is_own(w.app.pid) {
+        return None;
+    }
+    if policy.is_excluded(&w.app.process_name) {
+        w.title = None;
+        w.app.exe_path = None;
+    }
+    Some(w)
+}
+
 pub(crate) fn host_state(core: &Core) -> Value {
     let now = now_ms();
-    let (screen, control, capture_active, mic_active, policy) = core.with(|s| {
+    let (screen, control, capture_active, mic_active) = core.with(|s| {
         (
             s.consent.screen,
             s.interrupts.control_task().is_some(),
             s.capture_active(now),
             s.mic_active,
-            s.policy.clone(),
         )
     });
     let desktop = &*core.desktop;
     let mut state = serde_json::Map::new();
-    let foreground = if screen {
-        desktop.foreground().ok().flatten().map(|mut w| {
-            if policy.is_excluded(&w.app.process_name) {
-                w.title = None;
-            }
-            w
-        })
+    let window = if screen {
+        desktop.foreground().ok().flatten()
     } else {
         None
     };
+    let foreground = core.with(|s| visible_window(screen, &s.policy, window));
     state.insert("foreground".into(), to_json(&foreground));
     if screen && let Ok(p) = desktop.cursor() {
         state.insert("cursor".into(), to_json(&p));
@@ -526,6 +540,41 @@ pub(crate) fn host_state(core: &Core) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use aeris_protocol::AppIdentity;
+
+    fn window_of(pid: u32, process: &str) -> WindowInfo {
+        WindowInfo {
+            window_id: "w1".into(),
+            app: AppIdentity {
+                pid,
+                process_name: process.into(),
+                exe_path: Some(format!("C:\\Apps\\{process}")),
+                ..Default::default()
+            },
+            title: Some("Personal vault".into()),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn the_engine_sees_no_own_window_and_no_excluded_details() {
+        let mut policy = HostPolicy::new([7]);
+        policy.set_excluded(["keepass.exe"]);
+        let plain = window_of(42, "notepad.exe");
+        assert_eq!(
+            visible_window(true, &policy, Some(plain.clone())),
+            Some(plain.clone())
+        );
+        assert_eq!(visible_window(false, &policy, Some(plain)), None);
+        assert_eq!(
+            visible_window(true, &policy, Some(window_of(7, "aeris.exe"))),
+            None
+        );
+        let hidden = visible_window(true, &policy, Some(window_of(9, "keepass.exe"))).unwrap();
+        assert_eq!(hidden.title, None);
+        assert_eq!(hidden.app.exe_path, None);
+        assert_eq!(hidden.app.process_name, "keepass.exe");
+    }
 
     fn display(id: &str, x: f64, primary: bool) -> Display {
         Display {

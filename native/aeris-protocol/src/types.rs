@@ -684,6 +684,9 @@ pub enum ActErrorCode {
     ExcludedApp,
     AerisWindow,
     ElevatedTarget,
+    /// The OS privacy settings have not given Aeris a permission it needs (for example
+    /// Accessibility or Screen Recording on macOS, microphone access on Windows).
+    PermissionDenied,
     ModeForbidden,
     ControlNotAuthorized,
     OffTarget,

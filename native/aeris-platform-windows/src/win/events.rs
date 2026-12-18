@@ -348,6 +348,15 @@ impl EventThread {
                 while unsafe { GetMessageW(&mut msg, None, 0, 0) }.as_bool() {
                     match msg.message {
                         WM_HOTKEY => {
+                            // lParam: modifiers in the low word, virtual key in the high word.
+                            let (modifiers, vk) =
+                                (msg.lParam.0 & 0xffff, (msg.lParam.0 >> 16) & 0xffff);
+                            tracing::info!(
+                                id = msg.wParam.0,
+                                modifiers,
+                                vk,
+                                "global hotkey pressed"
+                            );
                             emit(&thread_shared, DesktopEvent::Hotkey(msg.wParam.0 as u32))
                         }
                         CMD_ARM => {

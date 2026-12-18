@@ -336,7 +336,7 @@
       }
     },
     "ActErrorCode": {
-      "enum": ["stale_target", "element_not_found", "element_disabled", "password_field", "excluded_app", "aeris_window", "elevated_target", "mode_forbidden", "control_not_authorized", "off_target", "user_interrupted", "emergency_stopped", "timeout", "invalid_action", "not_supported", "platform_error", "launch_failed"]
+      "enum": ["stale_target", "element_not_found", "element_disabled", "password_field", "excluded_app", "aeris_window", "elevated_target", "permission_denied", "mode_forbidden", "control_not_authorized", "off_target", "user_interrupted", "emergency_stopped", "timeout", "invalid_action", "not_supported", "platform_error", "launch_failed"]
     },
     "ActResult": {
       "type": "object", "additionalProperties": false, "required": ["action_id", "status"],

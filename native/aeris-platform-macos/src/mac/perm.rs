@@ -52,15 +52,17 @@ pub(crate) fn request_accessibility() -> bool {
     unsafe { AXIsProcessTrustedWithOptions(Some(options.as_opaque())) }
 }
 
-fn denied(message: &str) -> PlatformError {
-    PlatformError::new(ErrorKind::Denied, message)
+/// A macOS privacy permission (TCC) that Aeris needs is missing. The message names the
+/// permission and where the person turns it on.
+fn missing_permission(message: &str) -> PlatformError {
+    PlatformError::new(ErrorKind::PermissionDenied, message)
 }
 
 pub(crate) fn require_screen_recording() -> Result<(), PlatformError> {
     if CGPreflightScreenCaptureAccess() {
         Ok(())
     } else {
-        Err(denied(
+        Err(missing_permission(
             "macOS has not allowed Aeris to record the screen: turn on Aeris in System Settings > \
              Privacy & Security > Screen & System Audio Recording",
         ))
@@ -71,7 +73,7 @@ pub(crate) fn require_accessibility() -> Result<(), PlatformError> {
     if accessibility_trusted() {
         Ok(())
     } else {
-        Err(denied(
+        Err(missing_permission(
             "macOS has not allowed Aeris to use accessibility: turn on Aeris in System Settings > \
              Privacy & Security > Accessibility",
         ))
@@ -83,7 +85,7 @@ pub(crate) fn require_input_posting() -> Result<(), PlatformError> {
     if CGPreflightPostEventAccess() {
         Ok(())
     } else {
-        Err(denied(
+        Err(missing_permission(
             "macOS has not allowed Aeris to control the mouse and keyboard: turn on Aeris in \
              System Settings > Privacy & Security > Accessibility",
         ))
@@ -94,7 +96,7 @@ pub(crate) fn require_input_monitoring() -> Result<(), PlatformError> {
     if CGPreflightListenEventAccess() {
         Ok(())
     } else {
-        Err(denied(
+        Err(missing_permission(
             "macOS has not allowed Aeris to watch the keyboard and mouse, so it cannot notice you \
              taking over: turn on Aeris in System Settings > Privacy & Security > Input Monitoring",
         ))

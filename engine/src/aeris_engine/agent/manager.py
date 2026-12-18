@@ -60,8 +60,13 @@ class TaskManager:
     def current(self) -> Task | None:
         return self._current
 
-    async def get(self, task_id: str) -> dict[str, Any]:
+    async def get(self, task_id: str, *, viewer: str = "host") -> dict[str, Any]:
+        """A task's summary. An external (control) client sees only the tasks it started."""
         task = self._tasks.get(task_id)
+        if viewer == "control":
+            if task is None or task.origin_role != "control":
+                raise RpcError(NOT_FOUND, "unknown task")
+            return task.summary()
         if task is not None:
             return task.summary()
         stored = await self._memory.get_task(task_id)
@@ -69,7 +74,17 @@ class TaskManager:
             raise RpcError(NOT_FOUND, "unknown task")
         return stored
 
-    async def list(self, limit: int = 50, before_ms: int | None = None) -> list[dict[str, Any]]:
+    async def list(
+        self, limit: int = 50, before_ms: int | None = None, *, viewer: str = "host"
+    ) -> list[dict[str, Any]]:
+        if viewer == "control":
+            # External clients never read the user's own tasks or the stored history.
+            own = [
+                t.summary()
+                for t in self._tasks.values()
+                if t.origin_role == "control" and (before_ms is None or t.created_ms < before_ms)
+            ]
+            return sorted(own, key=lambda item: item["created_ms"], reverse=True)[:limit]
         merged: dict[str, dict[str, Any]] = {}
         for item in await self._memory.list_tasks(limit, before_ms):
             merged[item["task_id"]] = item
@@ -113,11 +128,13 @@ class TaskManager:
             self._launch(task, deps)
             return task
 
-    async def cancel(self, task_id: str | None, reason: str) -> bool:
+    async def cancel(self, task_id: str | None, reason: str, *, viewer: str = "host") -> bool:
         async with self._lock:
             task = self._current
             if task is None or (task_id and task.task_id != task_id):
                 return False
+            if viewer == "control" and task.origin_role != "control":
+                return False  # an external client never cancels the user's own task
             log.info("cancelling task %s: %s", task.task_id, reason)
             if self.active is task:
                 return await self._cancel_current()
@@ -131,24 +148,28 @@ class TaskManager:
                 return True
             return False
 
-    async def pause(self, task_id: str) -> bool:
+    async def pause(self, task_id: str, *, viewer: str = "host") -> bool:
         task = self.active
         if task is None or task.task_id != task_id:
+            return False
+        if viewer == "control" and task.origin_role != "control":
             return False
         self._resume.clear()
         return True
 
-    async def resume(self, task_id: str) -> bool:
+    async def resume(self, task_id: str, *, viewer: str = "host") -> bool:
         task = self._current
         if task is None or task.task_id != task_id or task.finished:
+            return False
+        if viewer == "control" and task.origin_role != "control":
             return False
         self._resume.set()
         return True
 
-    async def approve_plan(self, task_id: str, mode: str) -> Task:
+    async def approve_plan(self, task_id: str, mode: str, *, viewer: str = "host") -> Task:
         async with self._lock:
             task = self._tasks.get(task_id)
-            if task is None:
+            if task is None or (viewer == "control" and task.origin_role != "control"):
                 raise RpcError(NOT_FOUND, "unknown task")
             if task.state != "waiting_user" or task.mode != "preview":
                 raise RpcError(INVALID_PARAMS, "this task has no plan waiting for approval")

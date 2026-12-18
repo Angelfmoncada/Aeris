@@ -25,15 +25,15 @@ curso · ⛔ bloqueo real.
 |---|---|---|
 | 1 | Análisis e ingeniería inversa | ✅ (análisis fuera del repositorio, por la regla de identidad) |
 | 2 | Arquitectura y contratos entre componentes | ✅ contrato y documentación · ⏳ CI de la auditoría de marca y scripts de entorno |
-| 3 | Núcleo compartido de Aeris | ✅ motor y lógica compartida · ⏳ brecha: suspender la ejecución si falla el sistema de seguridad · 🟡 almacén de secretos real |
-| 4 | Captura de pantalla y accesibilidad en Windows | ✅ GDI/PrintWindow, UIA y exclusión E2E · ⏳ brecha: WGC + Direct3D 11 + Desktop Duplication · ⏳ percepción en `aeris-host` |
+| 3 | Núcleo compartido de Aeris | ✅ motor y lógica compartida (incluida la suspensión ante un fallo de seguridad) · 🟡 almacén de secretos real |
+| 4 | Captura de pantalla y accesibilidad en Windows | ✅ GDI/PrintWindow, UIA y exclusión E2E · ✅ Desktop Duplication + WGC + Direct3D 11 con E2E y benchmark en un monitor · 🟡 varios monitores, rotación y escritorio seguro · ⏳ percepción en `aeris-host` |
 | 5 | Ejecución segura de acciones en Windows | ✅ acciones en segundo plano, apps, hotkeys y rechazos E2E · 🟡 entrada real (repetir) · ⏳ ejecutor de `aeris-host` |
 | 6 | Integración con inteligencia artificial | ✅ con modelos simulados · ⏳ Ollama · ⛔ nube sin claves |
 | 7 | Sistema multimodal y de voz | ✅ formato de red · 🟡 voz nativa audible · ⏳ audio del host · ⛔ nube sin claves |
 | 8 | Interfaz gráfica de Aeris | ⏳ en curso |
 | 9 | Integración completa con macOS | ⏳ adaptador en curso · ⛔ sin Mac |
 | 10 | MCP y funcionalidades avanzadas | ✅ MCP con pruebas del motor · ⏳ cliente MCP real |
-| 11 | Pruebas, optimización y corrección de errores | ⏳ benchmarks · 🟡 una inestabilidad conocida |
+| 11 | Pruebas, optimización y corrección de errores | ⏳ benchmarks · 🟡 inestabilidad corregida, falta repetir con la CPU al máximo |
 | 12 | Instaladores y preparación para producción | ⏳ en curso · ⛔ sin certificados de firma |
 
 ## Fase 1 — Análisis e ingeniería inversa
@@ -108,8 +108,9 @@ curso · ⛔ bloqueo real.
 - app de pruebas `aeris-testbed`.
 
 **Exigido por la especificación:** captura con **Windows Graphics Capture + Direct3D 11 +
-Desktop Duplication**. Hoy solo existen GDI `BitBlt` y `PrintWindow` (brecha ⏳,
-[ADR-0004](adr/0004-captura-y-accesibilidad-windows.md)).
+Desktop Duplication**. Implementada el 2026-12-17, con GDI `BitBlt` y `PrintWindow` de respaldo
+([ADR-0004](adr/0004-captura-y-accesibilidad-windows.md); evidencias E-037 y E-038 en
+`docs/PROGRESS.md`).
 
 **Criterios de salida:**
 

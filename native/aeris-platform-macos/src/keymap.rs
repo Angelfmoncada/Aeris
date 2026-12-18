@@ -16,12 +16,8 @@ pub(crate) const FLAG_NUMERIC_PAD: u64 = 0x0020_0000;
 pub(crate) const FLAG_SECONDARY_FN: u64 = 0x0080_0000;
 
 /// Flags that mean "a modifier key is down" (what a FlagsChanged event reports).
-pub(crate) const MODIFIER_FLAGS: u64 = FLAG_CAPS_LOCK
-    | FLAG_SHIFT
-    | FLAG_CONTROL
-    | FLAG_ALTERNATE
-    | FLAG_COMMAND
-    | FLAG_SECONDARY_FN;
+pub(crate) const MODIFIER_FLAGS: u64 =
+    FLAG_CAPS_LOCK | FLAG_SHIFT | FLAG_CONTROL | FLAG_ALTERNATE | FLAG_COMMAND | FLAG_SECONDARY_FN;
 
 /// Carbon modifier masks for `RegisterEventHotKey` (Events.h).
 pub(crate) const CARBON_CMD: u32 = 0x0100;
@@ -75,6 +71,7 @@ pub(crate) enum MacKey {
 }
 
 /// Keys with no macOS equivalent (the adapter answers "unsupported").
+#[cfg(test)]
 pub(crate) const UNSUPPORTED: [NamedKey; 3] =
     [NamedKey::CapsLock, NamedKey::PrintScreen, NamedKey::Menu];
 
@@ -96,6 +93,7 @@ pub(crate) fn modifier_flag(m: Modifier) -> u64 {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn combo_flags(modifiers: &[Modifier]) -> u64 {
     modifiers.iter().fold(0, |acc, m| acc | modifier_flag(*m))
 }
@@ -187,7 +185,10 @@ fn named_key(k: NamedKey) -> Option<MacKey> {
 
 /// Readable name of a key code Aeris was holding (released by `release_all`).
 pub(crate) fn key_name(code: u16) -> String {
-    if let Some(m) = Modifier::ALL.into_iter().find(|m| modifier_keycode(*m) == code) {
+    if let Some(m) = Modifier::ALL
+        .into_iter()
+        .find(|m| modifier_keycode(*m) == code)
+    {
         return m.name().to_string();
     }
     if let Some(i) = LETTERS.iter().position(|c| *c == code) {

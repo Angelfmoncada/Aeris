@@ -107,6 +107,12 @@ pub(crate) fn onscreen() -> Vec<CgWindow> {
     )
 }
 
+/// Every on-screen window including the desktop (wallpaper and icons), front to back: what a
+/// click can land on.
+pub(crate) fn onscreen_with_desktop() -> Vec<CgWindow> {
+    list(CGWindowListOption::OptionOnScreenOnly, kCGNullWindowID)
+}
+
 /// One window by number, on screen or not.
 pub(crate) fn by_number(number: u32) -> Option<CgWindow> {
     list(CGWindowListOption::OptionIncludingWindow, number)

@@ -45,6 +45,8 @@ class FakeUi:
     stale_once: bool = False
     takeover_once: bool = False
     password_field: bool = False
+    # When set, the host refuses every action with this error (a missing OS permission, say).
+    refuse_with: dict[str, str] | None = None
     extra_elements: list[dict[str, Any]] = field(default_factory=list)
     executed: list[dict[str, Any]] = field(default_factory=list)
     opened_apps: list[str] = field(default_factory=list)
@@ -118,6 +120,8 @@ class FakeUi:
         op = action["op"]
         self.executed.append(request)
         base = {"action_id": request["action_id"], "exec_ms": 3.0, "foreground": self.window}
+        if self.refuse_with:
+            return {**base, "status": "refused", "error": dict(self.refuse_with)}
         target = action.get("target")
         if target and "element" in target:
             if self.stale_once:

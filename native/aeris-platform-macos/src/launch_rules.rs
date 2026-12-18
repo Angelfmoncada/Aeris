@@ -19,8 +19,9 @@ pub(crate) fn check_app_name(name: &str) -> Result<&str, PlatformError> {
     if name.is_empty() || name.chars().count() > 200 || name.chars().any(char::is_control) {
         return Err(launch_error("invalid app name"));
     }
-    if name.contains(['\\', '/', ':', '"', '<', '>', '|', '*', '?', '%', '^', '&', '~', '$', '`'])
-    {
+    if name.contains([
+        '\\', '/', ':', '"', '<', '>', '|', '*', '?', '%', '^', '&', '~', '$', '`',
+    ]) {
         return Err(launch_error(
             "open_app takes an app name, not a path, a link or a command line",
         ));
@@ -50,7 +51,9 @@ pub(crate) fn is_bundle_id(name: &str) -> bool {
     parts.len() >= 3
         && name.len() <= 155
         && parts.iter().all(|p| {
-            !p.is_empty() && p.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+            !p.is_empty()
+                && p.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
         })
 }
 

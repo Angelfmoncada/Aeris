@@ -1,5 +1,6 @@
-//! Windows adapter of the Aeris host: screen capture (GDI), UI Automation, real input
-//! (SendInput), takeover hooks and global hotkeys, the shell launcher and native speech.
+//! Windows adapter of the Aeris host: screen capture (Desktop Duplication and Windows Graphics
+//! Capture, with a GDI fallback), UI Automation, real input (SendInput), takeover hooks and
+//! global hotkeys, the shell launcher, native speech, and the WASAPI microphone and speaker.
 //!
 //! The portable tables (control types, virtual keys) build everywhere so their tests run on any
 //! machine; everything that calls Windows is compiled on Windows only.

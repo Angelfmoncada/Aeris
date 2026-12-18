@@ -111,10 +111,25 @@ mod tests {
 
     fn voices() -> Vec<VoiceInfo> {
         vec![
-            voice("com.apple.voice.compact.en-US.Samantha", "Samantha", "en-US", 1),
-            voice("com.apple.voice.compact.es-MX.Paulina", "Paulina", "es-MX", 1),
+            voice(
+                "com.apple.voice.compact.en-US.Samantha",
+                "Samantha",
+                "en-US",
+                1,
+            ),
+            voice(
+                "com.apple.voice.compact.es-MX.Paulina",
+                "Paulina",
+                "es-MX",
+                1,
+            ),
             voice("com.apple.voice.compact.es-ES.Monica", "Mónica", "es-ES", 1),
-            voice("com.apple.voice.enhanced.es-ES.Monica", "Mónica (mejorada)", "es-ES", 2),
+            voice(
+                "com.apple.voice.enhanced.es-ES.Monica",
+                "Mónica (mejorada)",
+                "es-ES",
+                2,
+            ),
             voice("com.apple.voice.compact.fr-FR.Thomas", "Thomas", "fr-FR", 1),
         ]
     }

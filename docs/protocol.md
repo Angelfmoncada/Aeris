@@ -121,9 +121,14 @@ no.
 Permisos de los clientes `control` (`engine/src/aeris_engine/server/handlers.py`):
 
 - Si `privacy.mcp_allow_capture` es `false` (valor por defecto), `screen.capture`,
-  `screen.elements` y `screen.describe` responden `-32002`.
-- Si `privacy.mcp_allow_actions` es `false` (valor por defecto), `action.execute` responde
-  `-32002`.
+  `screen.elements`, `screen.describe` y `task.start` (en cualquier modo: toda tarea observa la
+  pantalla) responden `-32002`, y `session.status` omite `foreground`.
+- Si `privacy.mcp_allow_actions` es `false` (valor por defecto), `action.execute` y `task.start`
+  en modo `background` o `control` responden `-32002`.
+- Un cliente `control` solo ve y cancela las tareas que inició un cliente `control` durante la
+  ejecución actual del motor: `task.get` responde `-32004` para las demás, `task.list` las omite
+  (y nunca incluye el historial guardado), `task.cancel` devuelve `ok: false` y `session.status`
+  omite `active_task` si la tarea activa es de la persona.
 - Sin host conectado, los métodos que lo necesitan responden `-32008 unavailable`.
 
 El estado de `ActionExecuteResult` puede ser `ok`, `failed`, `refused`, `stale`,
@@ -160,7 +165,7 @@ El estado de `ActionExecuteResult` puede ser `ok`, `failed`, `refused`, `stale`,
 | `agent.status` | `AgentStatus` | `idle`, `listening`, `thinking`, `acting`, `waiting_user`, `paused`, `speaking`, `error`, y la fase del ciclo |
 | `task.updated` | `TaskSummary` | Cambios de estado de una tarea (`queued`, `running`, `waiting_user`, `paused`, `completed`, `failed`, `cancelled`) |
 | `task.step` | `TaskStep` | Un paso: `proposed`, `blocked`, `awaiting_confirmation`, `running`, `ok`, `failed`, `refused`, `stale` o `skipped`, más riesgo, vía y `exec_ms` |
-| `say` | `Say` | Texto que Aeris dice o muestra |
+| `say` | `Say` | Texto que Aeris dice o muestra. Hoy el motor envía cada mensaje completo (`final: true`) con un `utterance_id` nuevo (`agent/runner.py`), sin streaming. La UI agrupa por `utterance_id` |
 | `transcript` | `Transcript` | Transcripción parcial o final del micrófono |
 | `audio.stop` | `AudioStop` | Corta la reproducción (*barge-in*) |
 | `engine.error` | `EngineError` | Error del motor no ligado a una petición |
@@ -215,6 +220,7 @@ objetivo cae fuera, el host devuelve `refused` / `off_target`, o `stale` si camb
 | `excluded_app` | La app está en la lista de exclusión |
 | `aeris_window` | El objetivo es una ventana de Aeris |
 | `elevated_target` | El proceso objetivo tiene una integridad mayor o desconocida (UIPI) |
+| `permission_denied` | El sistema no concedió a Aeris un permiso de privacidad: Accesibilidad, Grabación de pantalla o Micrófono en macOS; micrófono en Windows. El mensaje dice cuál falta y dónde concederlo |
 | `mode_forbidden` | El modo no permite la acción (`guide`/`preview` solo admiten `wait`) |
 | `control_not_authorized` | Modo Control sin autorización vigente |
 | `off_target` | Fuera de la ventana o de los procesos de la guarda |

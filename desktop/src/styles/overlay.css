@@ -1,0 +1,119 @@
+/*
+ * Pointing overlay. A transparent, click-through window over one monitor. Marks use fixed brand
+ * colours with a dark outline so they stay visible on any content, light or dark, whatever the
+ * theme. The window never takes input.
+ */
+
+.ae-overlay {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.ae-mark__rect,
+.ae-mark__pointer,
+.ae-mark__ring,
+.ae-mark__label {
+  position: absolute;
+}
+
+/* highlight: a soft aqua frame around the element. */
+.ae-mark__rect {
+  border: 2px solid var(--aqua);
+  border-radius: 8px;
+  background: rgba(91, 227, 204, 0.1);
+  box-shadow:
+    0 0 0 1px rgba(11, 22, 38, 0.55),
+    0 0 0 5px rgba(91, 227, 204, 0.22),
+    0 0 26px rgba(91, 227, 204, 0.35);
+  animation: ae-mark-in 220ms var(--ease-out);
+}
+
+/* intent: where Aeris is about to act, dashed in lavender. */
+.ae-mark--intent .ae-mark__rect {
+  border-style: dashed;
+  border-color: var(--lavender);
+  background: rgba(147, 185, 255, 0.1);
+  box-shadow:
+    0 0 0 1px rgba(11, 22, 38, 0.55),
+    0 0 0 5px rgba(147, 185, 255, 0.2);
+}
+
+/* pointer: the arrow tip sits exactly on the point (tip at 3,2 in the 28x28 box). */
+.ae-mark__pointer {
+  margin: -2px 0 0 -3px;
+  fill: var(--aqua);
+  stroke: var(--ink-900);
+  stroke-width: 1.6;
+  stroke-linejoin: round;
+  overflow: visible;
+  filter: drop-shadow(0 2px 4px rgba(11, 22, 38, 0.5));
+  animation: ae-mark-in 220ms var(--ease-out);
+}
+
+/* pulse: concentric ring on a point. */
+.ae-mark__ring {
+  width: 44px;
+  height: 44px;
+  margin: -22px 0 0 -22px;
+  border: 3px solid var(--aqua);
+  border-radius: 50%;
+  box-shadow:
+    0 0 0 1px rgba(11, 22, 38, 0.5),
+    0 0 18px rgba(91, 227, 204, 0.55);
+  animation: ae-mark-pulse 1.4s var(--ease-out) infinite;
+}
+
+.ae-mark--intent .ae-mark__ring {
+  border-style: dashed;
+  border-color: var(--lavender);
+}
+
+.ae-mark__label {
+  display: flex;
+  align-items: center;
+  height: 30px;
+  overflow: hidden;
+  padding: 0 var(--space-3);
+  border: 1px solid rgba(147, 185, 255, 0.4);
+  border-radius: var(--radius-pill);
+  background: rgba(11, 22, 38, 0.92);
+  color: #eaf2fb;
+  font: 600 var(--text-sm) / 1 var(--font-ui);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+  animation: ae-mark-in 220ms var(--ease-out);
+}
+
+/* Reduced motion: marks appear and stay still. */
+.ae-mark--still .ae-mark__rect,
+.ae-mark--still .ae-mark__pointer,
+.ae-mark--still .ae-mark__ring,
+.ae-mark--still .ae-mark__label {
+  animation: none;
+}
+
+@keyframes ae-mark-in {
+  from {
+    opacity: 0;
+    transform: scale(0.94);
+  }
+}
+
+@keyframes ae-mark-pulse {
+  0% {
+    opacity: 1;
+    transform: scale(0.55);
+  }
+  70% {
+    opacity: 0.85;
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.35);
+  }
+}

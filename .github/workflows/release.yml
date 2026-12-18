@@ -1,0 +1,319 @@
+# Aeris release: the engine sidecar (PyInstaller, one per platform) and the Tauri bundles.
+#
+# Runs only for version tags (v*) or by hand, both limited to people with write access; never for
+# pull requests, so the signing secrets are never exposed to code from forks. The bundle job runs
+# in the `release` environment: give it required reviewers and a v* tag rule in the repository
+# settings, and keep the secrets there.
+#
+# Signing, notarisation and updater artifacts are optional and independent. Each turns on only
+# when its secrets exist; without them the installers are built UNSIGNED and their file names,
+# the artifact names and the job summary say so.
+#
+# Secrets of the `release` environment:
+#   WINDOWS_CERTIFICATE, WINDOWS_CERTIFICATE_PASSWORD   base64 of a code-signing .pfx and its password
+#   APPLE_CERTIFICATE, APPLE_CERTIFICATE_PASSWORD       base64 of a Developer ID Application .p12
+#   APPLE_SIGNING_IDENTITY, KEYCHAIN_PASSWORD           identity name; any random keychain password
+#   APPLE_ID, APPLE_PASSWORD, APPLE_TEAM_ID             notarisation (app-specific password)
+#   TAURI_SIGNING_PRIVATE_KEY, TAURI_SIGNING_PRIVATE_KEY_PASSWORD   updater signatures
+# Variables: AERIS_UPDATER_PUBKEY and AERIS_UPDATER_ENDPOINT (updater; the shell must also
+# register tauri-plugin-updater), AERIS_TIMESTAMP_URL (optional RFC 3161 server for Windows).
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  UV_VERSION: "0.13.7"
+  PYTHON_VERSION: "3.12"
+  RUST_TOOLCHAIN: "1.100.1"
+  NODE_VERSION: "22.22.1"
+  PNPM_VERSION: "12.23.0"
+  CARGO_TERM_COLOR: always
+  PYTHONUTF8: "1"
+
+jobs:
+  bundle:
+    name: Bundle (${{ matrix.name }})
+    environment: release
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: windows-x64
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+          - name: macos-arm64
+            os: macos-latest
+            target: aarch64-apple-darwin
+          # Under evaluation. PyInstaller does not cross-compile: every sidecar needs a runner and
+          # a Python of its own architecture (universal2 would need a universal2 Python and
+          # universal2 wheels for every native dependency).
+          # - name: windows-arm64
+          #   os: windows-11-arm
+          #   target: aarch64-pc-windows-msvc
+          # - name: macos-x64
+          #   os: macos-15-intel
+          #   target: x86_64-apple-darwin
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    env:
+      TARGET: ${{ matrix.target }}
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+      HAS_WINDOWS_CERT: ${{ secrets.WINDOWS_CERTIFICATE != '' && secrets.WINDOWS_CERTIFICATE_PASSWORD != '' }}
+      HAS_APPLE_CERT: ${{ secrets.APPLE_CERTIFICATE != '' && secrets.APPLE_SIGNING_IDENTITY != '' && secrets.KEYCHAIN_PASSWORD != '' }}
+      HAS_APPLE_NOTARY: ${{ secrets.APPLE_ID != '' && secrets.APPLE_PASSWORD != '' && secrets.APPLE_TEAM_ID != '' }}
+      HAS_UPDATER: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' && vars.AERIS_UPDATER_PUBKEY != '' && vars.AERIS_UPDATER_ENDPOINT != '' }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master on 2026-12-17
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+          targets: ${{ matrix.target }}
+      - name: The Tauri shell must be part of the Cargo workspace
+        run: |
+          metadata="$(cargo metadata --no-deps --format-version 1 --locked)"
+          if ! grep -q '"name":"aeris-desktop"' <<< "$metadata"; then
+            echo "::error title=Tauri shell not in the workspace::add desktop/src-tauri to workspace.members in Cargo.toml"
+            exit 1
+          fi
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ${{ matrix.target }}
+          save-if: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: ${{ env.PYTHON_VERSION }}
+          enable-cache: true
+          cache-dependency-glob: engine/uv.lock
+          save-cache: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: ${{ env.PNPM_VERSION }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+          cache-dependency-path: desktop/pnpm-lock.yaml
+
+      - name: Import the macOS signing certificate
+        if: runner.os == 'macOS' && env.HAS_APPLE_CERT == 'true'
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          KEYCHAIN_PASSWORD: ${{ secrets.KEYCHAIN_PASSWORD }}
+        run: |
+          keychain="$RUNNER_TEMP/aeris-signing.keychain-db"
+          cert="$RUNNER_TEMP/aeris-signing.p12"
+          printf '%s' "$APPLE_CERTIFICATE" | base64 --decode > "$cert"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$keychain"
+          security import "$cert" -k "$keychain" -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$keychain"
+          security list-keychains -d user -s "$keychain" login.keychain-db
+          rm -f "$cert"
+          security find-identity -v -p codesigning "$keychain"
+
+      - name: Import the Windows signing certificate
+        id: wincert
+        if: runner.os == 'Windows' && env.HAS_WINDOWS_CERT == 'true'
+        shell: pwsh
+        env:
+          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+        run: |
+          $pfx = Join-Path $env:RUNNER_TEMP 'aeris-signing.pfx'
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE))
+          $password = ConvertTo-SecureString $env:WINDOWS_CERTIFICATE_PASSWORD -AsPlainText -Force
+          $cert = Import-PfxCertificate -FilePath $pfx -CertStoreLocation Cert:\CurrentUser\My -Password $password |
+            Where-Object { $_.HasPrivateKey } | Select-Object -First 1
+          Remove-Item $pfx
+          if ($null -eq $cert) { throw 'the .pfx has no certificate with a private key' }
+          "thumbprint=$($cert.Thumbprint)" >> $env:GITHUB_OUTPUT
+
+      - name: Build and check the engine sidecar
+        env:
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+        run: |
+          args=(--target "$TARGET" --venv "$RUNNER_TEMP/engine-build-venv" --python "$PYTHON_VERSION"
+                --check --report "$RUNNER_TEMP/sidecar-report.json")
+          if [[ "$RUNNER_OS" == "macOS" && "$HAS_APPLE_CERT" == "true" ]]; then
+            args+=(--codesign-identity "$APPLE_SIGNING_IDENTITY" --entitlements scripts/macos/aeris-engine.entitlements)
+          fi
+          uv run --no-project --python "$PYTHON_VERSION" python scripts/build_engine.py "${args[@]}"
+
+      - name: Signing and updater configuration for this run
+        id: config
+        env:
+          THUMBPRINT: ${{ steps.wincert.outputs.thumbprint }}
+          TIMESTAMP_URL: ${{ vars.AERIS_TIMESTAMP_URL || 'http://timestamp.digicert.com' }}
+          UPDATER_PUBKEY: ${{ vars.AERIS_UPDATER_PUBKEY }}
+          UPDATER_ENDPOINT: ${{ vars.AERIS_UPDATER_ENDPOINT }}
+        run: |
+          uv run --no-project --python "$PYTHON_VERSION" python - <<'PY'
+          import json, os
+
+          env = os.environ
+          bundle: dict = {}
+          conf: dict = {"bundle": bundle}
+          if env["RUNNER_OS"] == "Windows":
+              signed = env["HAS_WINDOWS_CERT"] == "true"
+              if signed:
+                  bundle["windows"] = {
+                      "certificateThumbprint": env["THUMBPRINT"],
+                      "digestAlgorithm": "sha256",
+                      "timestampUrl": env["TIMESTAMP_URL"],
+                  }
+              label = "signed" if signed else "UNSIGNED"
+          elif env["HAS_APPLE_CERT"] == "true":
+              label = "signed" if env["HAS_APPLE_NOTARY"] == "true" else "signed-not-notarized"
+          else:
+              bundle["macOS"] = {"signingIdentity": "-"}  # ad-hoc: runs locally, Gatekeeper warns
+              label = "UNSIGNED"
+          if env["HAS_UPDATER"] == "true":
+              bundle["createUpdaterArtifacts"] = True
+              conf["plugins"] = {
+                  "updater": {"pubkey": env["UPDATER_PUBKEY"], "endpoints": [env["UPDATER_ENDPOINT"]]}
+              }
+          path = os.path.join(env["RUNNER_TEMP"], "tauri.ci.conf.json")
+          with open(path, "w", encoding="utf-8") as fh:
+              json.dump(conf, fh)
+          with open(env["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"config={path}\nlabel={label}\n")
+          PY
+
+      - name: Install the frontend (frozen lockfile)
+        working-directory: desktop
+        run: pnpm install --frozen-lockfile
+
+      - name: Build the Tauri bundles
+        working-directory: desktop
+        env:
+          CI_CONFIG: ${{ steps.config.outputs.config }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          # An empty variable is not the same as a missing one for the bundler: drop the unused ones.
+          if [[ "$RUNNER_OS" != "macOS" || "$HAS_APPLE_CERT" != "true" ]]; then unset APPLE_SIGNING_IDENTITY; fi
+          if [[ "$RUNNER_OS" != "macOS" || "$HAS_APPLE_NOTARY" != "true" ]]; then unset APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; fi
+          if [[ "$HAS_UPDATER" != "true" ]]; then unset TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD; fi
+          pnpm tauri build --ci --target "$TARGET" --config src-tauri/tauri.release.conf.json --config "$CI_CONFIG"
+
+      - name: Collect the installers
+        env:
+          LABEL: ${{ steps.config.outputs.label }}
+        run: |
+          shopt -s nullglob
+          bundle="target/$TARGET/release/bundle"  # CARGO_TARGET_DIR is <workspace>/target
+          out="release-dist"
+          mkdir -p "$out"
+          case "$LABEL" in
+            signed) prefix="" ;;
+            UNSIGNED) prefix="UNSIGNED_" ;;
+            *) prefix="NOT-NOTARIZED_" ;;
+          esac
+          files=()
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            files+=("$bundle"/msi/*.msi "$bundle"/msi/*.sig "$bundle"/nsis/*.exe "$bundle"/nsis/*.sig)
+          else
+            files+=("$bundle"/dmg/*.dmg "$bundle"/macos/*.tar.gz "$bundle"/macos/*.sig)
+            # The .app is a folder with symlinks: keep it intact in a tarball.
+            for app in "$bundle"/macos/*.app; do
+              tar -C "$(dirname "$app")" -czf "$out/${prefix}$(basename "$app" .app)_$TARGET.app.tar.gz" "$(basename "$app")"
+            done
+          fi
+          for file in "${files[@]}"; do cp "$file" "$out/${prefix}$(basename "$file")"; done
+          cp "$RUNNER_TEMP/sidecar-report.json" "$out/sidecar-report-$TARGET.json"
+          if [[ ${#files[@]} -eq 0 ]]; then echo "::error::no installers found under $bundle"; exit 1; fi
+          ls -l "$out"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: aeris-${{ matrix.name }}-${{ steps.config.outputs.label }}
+          path: release-dist/
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Summary
+        if: always()
+        env:
+          LABEL: ${{ steps.config.outputs.label }}
+        run: |
+          {
+            echo "### Aeris ${{ matrix.name }} (${TARGET})"
+            echo "- Signing: ${LABEL:-not reached}"
+            if [[ "$RUNNER_OS" == "Windows" && "$HAS_WINDOWS_CERT" != "true" ]]; then
+              echo "- Missing secrets for Windows signing: WINDOWS_CERTIFICATE, WINDOWS_CERTIFICATE_PASSWORD"
+            fi
+            if [[ "$RUNNER_OS" == "macOS" && "$HAS_APPLE_CERT" != "true" ]]; then
+              echo "- Missing secrets for macOS signing: APPLE_CERTIFICATE, APPLE_CERTIFICATE_PASSWORD, APPLE_SIGNING_IDENTITY, KEYCHAIN_PASSWORD"
+            fi
+            if [[ "$RUNNER_OS" == "macOS" && "$HAS_APPLE_NOTARY" != "true" ]]; then
+              echo "- Missing secrets for notarisation: APPLE_ID, APPLE_PASSWORD, APPLE_TEAM_ID"
+            fi
+            if [[ "$HAS_UPDATER" != "true" ]]; then
+              echo "- Updater artifacts off (needs TAURI_SIGNING_PRIVATE_KEY and the AERIS_UPDATER_* variables)"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Remove the signing material
+        if: always()
+        env:
+          THUMBPRINT: ${{ steps.wincert.outputs.thumbprint }}
+        run: |
+          if [[ "$RUNNER_OS" == "macOS" && -f "$RUNNER_TEMP/aeris-signing.keychain-db" ]]; then
+            security delete-keychain "$RUNNER_TEMP/aeris-signing.keychain-db"
+          fi
+          if [[ "$RUNNER_OS" == "Windows" && -n "$THUMBPRINT" ]]; then
+            powershell -NoProfile -Command "Remove-Item -Path Cert:\\CurrentUser\\My\\$THUMBPRINT"
+          fi
+
+  publish:
+    name: Draft the GitHub release
+    needs: bundle
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: aeris-*
+          path: dist
+          merge-multiple: true
+      - name: Release notes
+        run: |
+          : > notes.md
+          if compgen -G "dist/UNSIGNED_*" > /dev/null; then
+            echo "Some installers are UNSIGNED (no signing secrets were configured): SmartScreen and Gatekeeper will warn." >> notes.md
+          fi
+          if compgen -G "dist/NOT-NOTARIZED_*" > /dev/null; then
+            echo "The macOS bundles are signed but NOT notarised: Gatekeeper will warn." >> notes.md
+          fi
+      - uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
+        with:
+          draft: true
+          files: dist/*
+          fail_on_unmatched_files: true
+          body_path: notes.md
+          generate_release_notes: true

@@ -24,7 +24,8 @@ interface ConfirmDialogProps {
 
 /**
  * Human gate for one risky action. Focus starts on Deny, Escape denies, and Enter never approves
- * a high or critical risk action: approving takes a deliberate click or Space.
+ * (the risk shown comes from the engine and may be understated): approving takes a deliberate
+ * click or Space.
  */
 export function ConfirmDialog({ pending, queued, onReply, onDismiss, compact = false }: ConfirmDialogProps) {
   const { t } = useI18n();
@@ -53,7 +54,7 @@ export function ConfirmDialog({ pending, queued, onReply, onDismiss, compact = f
   }
 
   function onApproveKeyDown(event: KeyboardEvent<HTMLButtonElement>) {
-    if (event.key === "Enter" && strict) {
+    if (event.key === "Enter") {
       event.preventDefault();
       event.stopPropagation();
     }
@@ -69,6 +70,7 @@ export function ConfirmDialog({ pending, queued, onReply, onDismiss, compact = f
       className={compact ? "ae-gate ae-gate--compact" : "ae-gate"}
     >
       <p className="ae-gate__lead">{t("confirm.heading")}</p>
+      <p className="ae-gate__source">{t("gate.describedByAssistant")}</p>
       <h2 className="ae-gate__title" id={`${ids}-title`}>
         {params.title}
       </h2>
@@ -90,7 +92,7 @@ export function ConfirmDialog({ pending, queued, onReply, onDismiss, compact = f
       <p className={expired ? "ae-gate__timer ae-gate__timer--expired" : "ae-gate__timer tabular"}>
         {expired ? t("confirm.expired") : t("confirm.countdown", { seconds: remaining })}
       </p>
-      {strict && !expired ? <p className="ae-gate__note">{t("confirm.enterNote")}</p> : null}
+      {!expired ? <p className="ae-gate__note">{t("confirm.enterNote")}</p> : null}
       <div className="ae-gate__actions">
         {expired ? (
           <Button variant="secondary" onClick={() => onDismiss(params.confirm_id)}>

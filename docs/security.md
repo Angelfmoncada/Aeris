@@ -30,7 +30,7 @@ Decisiones relacionadas: [ADR-0005](adr/0005-seguridad-en-dos-capas.md) (dos cap
 | T7 | Escalada a procesos con más privilegios (UIPI) | Rechazo de objetivos con integridad mayor o desconocida | `aeris-platform-windows/src/win/process.rs`, `policy.rs` |
 | T8 | Cliente MCP/CLI abusivo | Rol `control` restringido, captura y acciones desactivadas por defecto, sin aprobaciones | `server/handlers.py`, `mcp/server.py` |
 | T9 | Fuga de secretos por logs, protocolo o webview | Almacén del SO, redacción en todos los logs, `secrets.status` sin valores, webview sin tokens | `config/secrets.py`, `util/redact.py`, `util/logsetup.py` |
-| T10 | Captura o micrófono ocultos | Consentimiento, indicador visible, exclusión de las ventanas propias | `docs/ui-bridge.md`, `win/capture.rs` |
+| T10 | Captura o micrófono ocultos | Consentimiento, indicador visible, exclusión de las ventanas propias; las ventanas con `WDA_EXCLUDEFROMCAPTURE` se rechazan antes de capturarlas | `docs/ui-bridge.md`, `win/capture.rs`, `capture_dxgi.rs`, `capture_wgc.rs`, `capture_gdi.rs` |
 | T11 | El usuario pierde el control del equipo | Toma de control física, Esc×2, hotkey de parada, parada de emergencia, liberación de teclas | `win/events.rs`, `aeris-platform/src/policy.rs` |
 | T12 | Lanzar ejecutables arbitrarios o URLs peligrosas | `open_app` solo por nombre; `open_url` solo `http(s)` y `mailto` | `win/launch.rs`, `safety/rules.py` |
 
@@ -138,13 +138,16 @@ Lo implementa `engine/src/aeris_engine/safety/injection.py`:
 - **Requisito** (especificación del usuario e invariante 6 de `CLAUDE.md`): si el sistema de
   seguridad falla, **se suspende la ejecución**. Un fallo interno del Safety Engine (una
   excepción, que acaba en `safety_error`) debe suspender la tarea.
-- **Hoy**: la acción se bloquea con riesgo crítico (`safety_error`), lo que está verificado
-  (`test_safety.py::test_fail_closed`). Pero la tarea **no** se suspende:
-  - en el ciclo del planner, el turno termina y el bloqueo vuelve al modelo como información
-    ("do not retry it"), y el modelo replanifica;
-  - solo se aborta la tarea en los comandos instantáneos o tras fallos repetidos del mismo paso.
-- **Brecha ⏳ del motor**: registrada como G1 (Fase 3) en `docs/PROGRESS.md`. Responsable: la
-  sesión dueña de `engine/`, que ya está avisada.
+- **Implementado** (brecha G1 cerrada el 2026-12-17): si el Safety Engine lanza una excepción
+  (en las reglas o al construir el contexto), el veredicto es `safety_error`:
+  - el paso queda `blocked` y **nada** llega al host;
+  - el motor emite `engine.error {code: "safety_error", task_id}` y avisa a la persona (`say`);
+  - la tarea pasa a `paused`, sin más llamadas al planner hasta `task.resume`; al reanudar,
+    vuelve a observar y replanifica con ese aviso;
+  - lo mismo ocurre en el camino de los comandos instantáneos.
+- Código: `safety/policy.py` (`safety_failure`, `SAFETY_ERROR`), `agent/executor.py`
+  (evaluación con fallo cerrado + `StepOutcome.suspend`) y `agent/runner.py` (`_suspend`).
+  Prueba: `engine/tests/test_orchestrator.py::test_a_failing_safety_check_suspends_the_task` (casos `rules` y `context`).
 
 ## 4. Capa 2 — Invariantes del host
 
@@ -234,8 +237,44 @@ Cómo se separa el input de Aeris del input físico:
 - **Telemetría**: solo en memoria (latencias y recursos). No se persiste ni sale del equipo.
 - **Apps excluidas por defecto**: `keepass.exe`, `keepassxc.exe`, `1password.exe`,
   `bitwarden.exe`, `lastpass.exe`.
-- **Clientes externos**: `privacy.mcp_allow_capture = false` y `privacy.mcp_allow_actions = false`
-  por defecto.
+- **Clientes externos** (rol `control`: MCP/CLI): `privacy.mcp_allow_capture = false` y
+  `privacy.mcp_allow_actions = false` por defecto, y el motor aplica (`server/handlers.py`):
+  - `task.start` exige `mcp_allow_capture` en cualquier modo y además `mcp_allow_actions` en
+    `background` y `control`; si falta → `-32002`.
+  - `session.status` omite la ventana en primer plano sin `mcp_allow_capture`, y omite
+    `active_task` cuando la tarea la inició la persona.
+  - `task.get`, `task.list` y `task.cancel` solo ven las tareas que inició un cliente `control`
+    en la ejecución actual del motor: `task.get` → `-32004`, `task.list` sin historial,
+    `task.cancel` → `ok: false`.
+  - Las confirmaciones y la autorización del modo Control siguen siendo exclusivas de la
+    persona en la UI del host (invariante 3).
+  - Los métodos solo-host (`plan.approve`, `task.pause`, `task.resume`, `settings.*`,
+    `secrets.*`, etc.) rechazan a un cliente `control` en tres capas: el `RpcPeer` (roles del
+    schema), `Handlers.dispatch` (repite ese chequeo) y el propio handler (`plan_approve`,
+    `task_pause` y `task_resume` aplican las mismas puertas y el filtro por origen que
+    `task.start`). Un par del motor **sin rol** se niega a servir métodos con roles: el fallo es
+    cerrado.
+- **Respuestas a confirmaciones y a la petición de Control** (shell, `desktop/src-tauri`):
+  - Las comprobaciones no viven solo en la página. La shell solo acepta una aprobación si llega
+    desde `main` o `assistant`, con esa ventana visible y enfocada, y como pronto 500 ms después
+    de mostrar la pregunta. Así, un script en una webview no puede aprobar una pregunta que nadie
+    está mirando.
+  - Una confirmación que reutiliza el id de otra pendiente se deniega sin mostrarse. Así, el texto
+    en pantalla siempre corresponde a la pregunta que responde el clic.
+  - Intro nunca aprueba, sea cual sea el riesgo, porque el riesgo lo informa el motor.
+  - Los textos del motor se muestran como «descritos por el asistente», sin caracteres de control
+    ni bidi y sin saltos de línea.
+- **Consentimiento guardado**: `consent.json` (en `%APPDATA%\app.aeris.desktop`) no tiene
+  protección de integridad. Un proceso del mismo usuario podría marcar el consentimiento como dado
+  antes del siguiente arranque. El indicador de captura sigue visible y la revocación es
+  inmediata. Está pendiente pedir la reconfirmación o firmar el archivo con DPAPI/Keychain.
+- **Motor alternativo**: `AERIS_ENGINE_PROGRAM` y `AERIS_ENGINE_ARGS` solo se aceptan en builds de
+  desarrollo. En release se ignoran, para que un cambio de entorno no sustituya el programa que
+  recibe el secreto del handshake.
+- **Lo que ve el motor de la ventana activa**: el host filtra `host.state.foreground` y
+  `ActResult.foreground` con el mismo criterio (`perception::visible_window` en
+  `native/aeris-host`): nada sin consentimiento de pantalla, nunca ventanas de Aeris, y sin
+  título ni `exe_path` para apps excluidas.
 - **Proveedores en la nube**: si se usan, reciben las capturas y el árbol de elementos de cada
   turno. Para no enviar nada fuera del equipo, hay que usar proveedores locales (Ollama,
   LM Studio) y STT/TTS locales o nativos.
@@ -245,15 +284,19 @@ Cómo se separa el input de Aeris del input físico:
 | Área | Estado | Evidencia |
 |---|---|---|
 | Safety Engine, inyección, reglas, bloqueo ante fallo interno | ✅ | `engine/tests/test_safety.py` (29 pruebas, incluida `test_fail_closed`), 2026-12-17 |
-| Suspender la ejecución si falla el sistema de seguridad | ⏳ | Brecha G1 (Fase 3), responsable: sesión dueña de `engine/` |
+| Suspender la ejecución si falla el sistema de seguridad | ✅ | `engine/tests/test_orchestrator.py::test_a_failing_safety_check_suspends_the_task`: 2 passed (`rules`, `context`), 2026-12-17 (E-016) |
 | Handshake HMAC, roles, rechazos de origen | ✅ | `engine/tests/test_server_auth.py` (18), `test_protocol_contract.py` (62), `aeris-protocol` (9 + 5) |
 | Lógica de invariantes del host | ✅ | `aeris-platform` (33 pruebas) |
+| Permisos de clientes `control` (captura/acciones, visibilidad de tareas, MCP con las mismas reglas) | ✅ | `test_control_client_rules` y `test_mcp_bridge_uses_the_same_rules`: 2 passed, 2026-12-17 (E-015) |
+| Métodos solo-host cerrados a `control` en las tres capas; par sin rol → rechazo | ✅ | `test_orchestrator.py::test_host_only_methods_refuse_control_clients_at_every_layer` y `test_protocol_contract.py::test_an_engine_peer_without_a_role_refuses_role_restricted_methods`: passed, 2026-12-17 (E-023; repetido por la sesión de UI y docs a las 17:10 UTC) |
+| Filtro de ventana activa del host (consentimiento, ventanas propias, apps excluidas) | ✅ | `aeris-host` `perception::tests::the_engine_sees_no_own_window_and_no_excluded_details`: ok, 2026-12-17 |
 | Rechazo en campo de contraseña, elemento obsoleto, rutas/URLs/argumentos en `open_app` | ✅ | E2E `aeris-testbed` (reportado por la responsable del núcleo, 2026-12-17) |
 | Exclusión de captura (`WDA_EXCLUDEFROMCAPTURE`) | ✅ | E2E `aeris-testbed` |
 | Monitor de entrada y entrada real | 🟡 | Hay que repetirlo con el escritorio inactivo |
 | Toma de control física y Esc×2 físico | 🟡 | Solo verificable a mano |
 | Integración de las invariantes en `aeris-host` | ⏳ | En curso |
-| Ventanas webview excluidas de la captura | ⏳ | `desktop/` en curso |
+| Respuestas a confirmaciones y Control: ventana visible y enfocada, 500 ms, id duplicado denegado | ✅ | `aeris-desktop`: `approvals_wait_for_the_arming_delay`, `a_repeated_pending_confirm_id_is_refused_and_the_first_stays`, `a_reused_pending_confirm_id_is_refused_and_never_shown`, `only_the_visible_focused_dialog_window_may_approve` (73 passed, 2026-12-17); UI: Intro nunca aprueba y texto saneado (128 passed) |
+| Ventanas webview excluidas de la captura | ✅ / 🟡 | `GetWindowDisplayAffinity` = 0x11 (`WDA_EXCLUDEFROMCAPTURE`) en `main`, `assistant` y `overlay-0` al arrancar la app (E-026). Falta una captura de prueba sobre la webview |
 | Todo macOS | ⛔ | Sin hardware |
 
 ## 10. Riesgos residuales conocidos
@@ -263,10 +306,21 @@ Cómo se separa el input de Aeris del input físico:
 - En modo Control, el input real va a la ventana en primer plano. Si el usuario cambia de ventana
   sin tocar ratón ni teclado (por ejemplo, porque otra app roba el foco), la protección es la
   guarda de ventana y proceso del host.
-- Con GDI/PrintWindow, algunas apps compuestas por GPU pueden salir en negro: el agente "no ve"
-  esas ventanas y no actúa con información visual. La especificación exige WGC + Direct3D 11 +
-  Desktop Duplication (brecha G2 de la Fase 4).
-- Mientras no se cierre la brecha G1, un fallo interno del Safety Engine bloquea la acción, pero
-  no suspende la tarea (sección 3.6).
+- La captura usa Desktop Duplication y Windows Graphics Capture, con GDI/PrintWindow de
+  respaldo ([ADR-0004](adr/0004-captura-y-accesibilidad-windows.md)). Riesgos residuales:
+  - WGC muestra el borde amarillo del sistema unos 100 ms en cada captura de ventana;
+  - si el hilo de captura se bloquea más de 3 s, la captura usa GDI/PrintWindow durante 30 s.
+    Con ese respaldo, algunas apps compuestas por GPU pueden salir en negro: el agente "no ve"
+    esas ventanas y no actúa con información visual;
+  - sin verificar: el escritorio seguro (UAC, pantalla de bloqueo), varios monitores, salidas
+    rotadas y contenido DRM real.
 - Sin firma de código (⛔), el sistema operativo no puede comprobar la integridad de los binarios
   distribuidos.
+- Una webview comprometida que esté visible y enfocada todavía podría aprobar después de 500 ms.
+  La defensa es que no haya ejecución de scripts: CSP `script-src 'self'`, ningún HTML sin
+  escapar y ningún contenido remoto.
+- macOS: `macOSPrivateApi` (ventanas transparentes) usa APIs privadas. Impide distribuir por la
+  Mac App Store y puede romperse con una actualización del sistema.
+- En macOS 15, `NSWindow.sharingType = none` ya no impide que otras apps de grabación capturen
+  las ventanas de Aeris. Las capturas del propio Aeris sí excluyen su app (ScreenCaptureKit
+  filtra por aplicación). No está verificado en hardware (⛔ B1).

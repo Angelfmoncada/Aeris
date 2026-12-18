@@ -56,6 +56,7 @@ _REFUSED_HINTS = {
     "excluded_app": "the user excluded this app from Aeris",
     "aeris_window": "that is an Aeris window",
     "elevated_target": "the app runs as administrator and Windows blocks Aeris from controlling it; ask the user",
+    "permission_denied": "the operating system has not given Aeris a permission it needs; do not retry, tell the user",
     "mode_forbidden": "not allowed in the current mode",
     "control_not_authorized": "the user has not authorized Control mode",
     "off_target": "the expected window is no longer in front",
@@ -389,6 +390,9 @@ class ActionExecutor:
             )
         if status in ("refused", "needs_control"):
             hint = _REFUSED_HINTS.get(code, message or "refused by the desktop")
+            if code == "permission_denied" and message:
+                # The host names the exact permission and where the user grants it.
+                hint = f"{hint} ({message})"
             await step.emit("refused", verdict.risk, error=hint, exec_ms=exec_ms)
             return StepOutcome("refused", summary, f"refused: {hint}", verdict.risk, via, exec_ms, foreground, True)
         detail = message or code or "unknown error"

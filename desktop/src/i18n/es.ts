@@ -175,6 +175,7 @@ export const es = {
   "mic.listening": "Escuchando… pulsa otra vez para terminar",
   "mic.notAvailable": "La entrada de voz aún no está disponible.",
   "mic.needsEngine": "La voz necesita el motor conectado.",
+  "mic.stopWithHotkey": "Para terminar, pulsa otra vez {combo}.",
 
   "consent.screen.title": "Aeris necesita ver la pantalla",
   "consent.screen.body": "Sin este permiso Aeris no puede observar ni actuar. Solo captura mientras trabaja en una tarea y lo indica con «Capturando pantalla».",
@@ -183,6 +184,7 @@ export const es = {
   "consent.mic.body": "El micrófono solo se usa mientras hablas con Aeris, y verás «Micrófono activo» todo ese tiempo.",
   "consent.mic.grant": "Permitir usar el micrófono",
   "consent.granted": "Permiso concedido. Vuelve a intentarlo.",
+  "consent.inMain": "Por seguridad, los permisos solo se conceden en la ventana principal de Aeris (también en Ajustes, Privacidad).",
 
   "plan.title": "Plan listo para revisar",
   "plan.body": "Aeris aún no ha hecho nada. Revisa los pasos y elige cómo ejecutarlos.",
@@ -219,7 +221,8 @@ export const es = {
   "confirm.deny": "Denegar",
   "confirm.countdown": "Se denegará sola en {seconds} s.",
   "confirm.expired": "Tiempo agotado: la acción no se hizo.",
-  "confirm.enterNote": "Por seguridad, Intro no aprueba acciones de riesgo alto.",
+  "confirm.enterNote": "Por seguridad, Intro nunca aprueba: usa un clic o la barra espaciadora.",
+  "gate.describedByAssistant": "Descrito por el asistente; Aeris no lo ha verificado.",
   "confirm.more": "{count} más en espera",
   "confirm.notPending": "Esa solicitud ya no estaba pendiente.",
 
@@ -278,6 +281,7 @@ export const es = {
   "settings.needsEngine": "Estos ajustes los guarda el motor. Conéctalo para verlos y cambiarlos.",
   "settings.outOfRange": "Usa un valor entre {min} y {max}.",
   "settings.tooLong": "Máximo {max} caracteres.",
+  "settings.required": "Escribe un valor.",
 
   "agent.group.modes": "Modos",
   "agent.group.limits": "Límites",
@@ -487,6 +491,7 @@ export const es = {
 
   "about.tagline": "Un agente de escritorio que ve, entiende y actúa contigo.",
   "about.version": "Versión {version}",
+  "about.versionLabel": "Versión",
   "about.platform": "Plataforma",
   "about.engine": "Motor",
   "about.performance": "Rendimiento medido",

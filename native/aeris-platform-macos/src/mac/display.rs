@@ -146,7 +146,10 @@ impl Displays {
             return extras.clone();
         }
         // Without a main event loop the extras stay empty (and are retried after the TTL).
-        let extras = on_main(MAIN_THREAD_WAIT, read_extras).unwrap_or_default();
+        let extras = on_main(MAIN_THREAD_WAIT, read_extras).unwrap_or_else(|e| {
+            tracing::debug!("display names and work areas unavailable: {e}");
+            Extras::new()
+        });
         if let Ok(mut cache) = self.extras.lock() {
             *cache = Some((Instant::now(), sig, extras.clone()));
         }
@@ -176,8 +179,11 @@ impl Displays {
     }
 }
 
+/// Display layout as ids, rounded bounds and scale (percent), to notice changes.
+pub(crate) type Fingerprint = Vec<(CGDirectDisplayID, i64, i64, i64, i64, i64)>;
+
 /// A fingerprint of the display layout, to notice changes (ids, bounds and scales).
-pub(crate) fn layout_fingerprint() -> Option<Vec<(CGDirectDisplayID, i64, i64, i64, i64, i64)>> {
+pub(crate) fn layout_fingerprint() -> Option<Fingerprint> {
     let displays = active().ok()?;
     Some(
         displays

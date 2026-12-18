@@ -4,9 +4,10 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use aeris_platform::AudioDevice;
 use aeris_protocol::InterruptKind;
 use aeris_protocol::methods;
-use aeris_protocol::rpc::{FORBIDDEN, UNAVAILABLE};
+use aeris_protocol::rpc::FORBIDDEN;
 use serde_json::Value;
 use tokio::sync::{Notify, watch};
 use tokio::task::JoinHandle;
@@ -14,6 +15,7 @@ use tokio::task::JoinHandle;
 use crate::api::{CaptureTarget, HostError, HostStatus, HotkeyFailure, HotkeyMap};
 use crate::events;
 use crate::shared::Core;
+use crate::voice;
 
 /// Apps the host keeps away from the engine until the engine's settings arrive.
 pub(crate) const DEFAULT_EXCLUDED: &[&str] = &[
@@ -22,6 +24,9 @@ pub(crate) const DEFAULT_EXCLUDED: &[&str] = &[
     "1password.exe",
     "bitwarden.exe",
     "lastpass.exe",
+    // macOS: the Passwords app and Keychain Access (executable names, as the adapter reports).
+    "passwords",
+    "keychain access",
 ];
 
 fn timeout_for(method: &str) -> Duration {
@@ -72,18 +77,9 @@ impl HostHandle {
         }
         let consent = self.core.with(|s| s.consent);
         match method {
-            "voice.start" => {
-                if !consent.microphone {
-                    return Err(HostError::Rpc {
-                        code: FORBIDDEN,
-                        message: "the user has not allowed Aeris to use the microphone".into(),
-                    });
-                }
-                return Err(HostError::Rpc {
-                    code: UNAVAILABLE,
-                    message: "voice input is not available in this build yet".into(),
-                });
-            }
+            // The host owns the microphone: it opens and closes it around the engine's stream.
+            "voice.start" => return voice::start(&self.core, params).await,
+            "voice.stop" => return voice::stop(&self.core, params).await,
             "screen.describe" if !consent.screen => {
                 return Err(HostError::Rpc {
                     code: FORBIDDEN,
@@ -130,7 +126,8 @@ impl HostHandle {
             })
     }
 
-    /// The user's explicit consent. Revoking screen consent forgets every captured pixel.
+    /// The user's explicit consent. Revoking screen consent forgets every captured pixel;
+    /// revoking microphone consent closes an open microphone at once.
     pub fn set_consent(&self, screen: bool, microphone: bool) {
         self.core.with(|s| {
             s.consent.screen = screen;
@@ -143,8 +140,43 @@ impl HostHandle {
         });
         self.core.publish();
         let core = Arc::clone(&self.core);
-        self.runtime
-            .spawn(async move { core.send_state_now().await });
+        self.runtime.spawn(async move {
+            if !microphone {
+                voice::abort(&core).await;
+            }
+            core.send_state_now().await
+        });
+    }
+
+    /// The microphones the user can choose from. An error means this platform cannot record.
+    pub async fn microphones(&self) -> Result<Vec<AudioDevice>, HostError> {
+        let desktop = Arc::clone(&self.core.desktop);
+        tokio::task::spawn_blocking(move || desktop.microphones())
+            .await
+            .map_err(|e| HostError::Internal(format!("host worker failed: {e}")))?
+            .map_err(|e| HostError::Platform(e.message))
+    }
+
+    /// Record from this microphone (`AudioDevice::id`) from the next `voice.start` on; `None`
+    /// follows the system default.
+    pub fn set_microphone(&self, device_id: Option<String>) {
+        self.core.voice.set_device(device_id);
+    }
+
+    /// The speakers Aeris can play speech on. An error means this platform cannot play streamed
+    /// speech (the engine then speaks with the system voice, if any).
+    pub async fn speakers(&self) -> Result<Vec<AudioDevice>, HostError> {
+        let desktop = Arc::clone(&self.core.desktop);
+        tokio::task::spawn_blocking(move || desktop.speakers())
+            .await
+            .map_err(|e| HostError::Internal(format!("host worker failed: {e}")))?
+            .map_err(|e| HostError::Platform(e.message))
+    }
+
+    /// Play speech on this speaker (`AudioDevice::id`) from the next reply on; `None` follows the
+    /// system default.
+    pub fn set_speaker(&self, device_id: Option<String>) {
+        self.core.speaker.set_device(device_id);
     }
 
     /// Register the global shortcuts (replacing earlier ones).
@@ -168,6 +200,8 @@ impl HostHandle {
 
     /// Stop the engine and release everything the host holds.
     pub async fn shutdown(mut self) {
+        self.core.speaker.cut(None);
+        voice::abort(&self.core).await;
         let _ = self.shutdown.send(true);
         if let Some(supervisor) = self.supervisor.take()
             && tokio::time::timeout(Duration::from_secs(10), supervisor)

@@ -7,7 +7,7 @@ name = "aeris-engine"
 version = "0.1.0"
 description = "Aeris Engine: multimodal desktop agent orchestration, safety, models and voice."
 requires-python = ">=3.12,<3.14"
-license = { text = "Proprietary" }
+license = "MIT"
 authors = [{ name = "Aeris" }]
 dependencies = [
   "websockets>=17.4,<18",
@@ -43,12 +43,12 @@ packages = ["src/aeris_engine"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-q"
+addopts = "-q -m 'not live_ollama and not windows_e2e'"
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 markers = [
-  "live_ollama: needs a running local Ollama server with a model",
-  "windows_e2e: needs a real Windows desktop and the native host binary",
+  "live_ollama: needs a running local Ollama server with a model; run with -m live_ollama",
+  "windows_e2e: needs a real Windows session (Credential Manager); run with -m windows_e2e",
 ]
 
 [tool.ruff]

@@ -2,6 +2,7 @@
   "name": "aeris-desktop",
   "private": true,
   "version": "0.1.0",
+  "license": "MIT",
   "description": "Aeris Desktop: webview UI (main window, floating assistant and pointing overlay).",
   "type": "module",
   "engines": {

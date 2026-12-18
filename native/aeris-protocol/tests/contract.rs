@@ -251,6 +251,15 @@ fn host_results_validate() {
         "#/$defs/ActResult",
         &serde_json::to_value(&refused).expect("json"),
     );
+    let missing = ActResult::error(
+        "a19",
+        ActStatus::Refused,
+        ActErrorCode::PermissionDenied,
+        "allow Aeris in System Settings",
+    );
+    let missing = serde_json::to_value(&missing).expect("json");
+    assert_eq!(missing["error"]["code"], "permission_denied");
+    schema.assert_valid("#/$defs/ActResult", &missing);
 
     let snapshot = ElementSnapshot {
         snapshot_id: "s3".into(),

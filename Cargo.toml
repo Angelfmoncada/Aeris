@@ -4,15 +4,17 @@ members = [
   "native/aeris-protocol",
   "native/aeris-platform",
   "native/aeris-platform-windows",
+  "native/aeris-platform-macos",
   "native/aeris-testbed",
   "native/aeris-host",
+  "desktop/src-tauri",
 ]
 
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.88"
-license = "LicenseRef-Aeris-Proprietary"
+rust-version = "1.92"
+license = "MIT"
 publish = false
 
 [workspace.dependencies]

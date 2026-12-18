@@ -93,6 +93,12 @@ pub(crate) async fn notification(core: &Arc<Core>, method: &str, params: Value) 
     match method {
         methods::TASK_UPDATED => core.on_task_updated(&params).await,
         methods::AUDIO_STOP => {
+            let stream_id = params
+                .get("stream_id")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            // Queued behind the frames that came before it: nothing sent earlier plays after.
+            core.speaker.cut(stream_id);
             let desktop = Arc::clone(&core.desktop);
             let _ = tokio::task::spawn_blocking(move || desktop.stop_speaking()).await;
         }

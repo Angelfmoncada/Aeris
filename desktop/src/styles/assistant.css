@@ -1,0 +1,256 @@
+/*
+ * Floating assistant. The window is transparent and frameless: the pill and the panel draw their
+ * own surfaces, with a small inset so the rounded corners and the shadow fit inside the window.
+ * Compact window: 380x132. Expanded: 380x460.
+ */
+
+.ae-assistant {
+  --pill-ring: linear-gradient(135deg, rgba(91, 227, 204, 0.7), rgba(147, 185, 255, 0.7));
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  height: 100%;
+  padding: 6px;
+}
+
+/* ------------------------------------------------------------------ the pill */
+
+.ae-pill {
+  display: grid;
+  flex-shrink: 0;
+  grid-template-rows: 30px 24px 36px;
+  gap: var(--space-1);
+  padding: 7px 10px 9px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-xl);
+  /* A full 1px ring in the brand gradient around an opaque surface. */
+  background:
+    linear-gradient(var(--surface-raised), var(--surface-raised)) padding-box,
+    var(--pill-ring) border-box;
+  box-shadow: 0 2px 8px rgba(11, 22, 38, 0.18);
+}
+
+.ae-pill__top {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+/* Clicks on the orb fall through to the drag region under it. */
+.ae-pill__top .ae-orb {
+  pointer-events: none;
+}
+
+.ae-pill__state {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 700;
+  font-size: var(--text-md);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ae-pill__tools {
+  display: flex;
+  gap: 2px;
+  margin-right: -4px;
+}
+
+.ae-pill__line {
+  align-self: center;
+  overflow: hidden;
+  padding: 0 2px;
+  font-size: var(--text-sm);
+  color: var(--text-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Live transcript: what the microphone is hearing right now. */
+.ae-pill__line--live {
+  color: var(--text);
+}
+
+.ae-pill__line--live::before {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 7px;
+  border-radius: 50%;
+  background: var(--mic-fill);
+  vertical-align: 1px;
+  animation: ae-blink 1s ease-in-out infinite;
+}
+
+.ae-pill__bottom {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ae-quick {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  height: 36px;
+  padding: 0 2px 0 var(--space-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  transition: border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out);
+}
+
+.ae-quick:focus-within {
+  border-color: var(--focus);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--focus) 22%, transparent);
+}
+
+.ae-quick__input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-size: var(--text-md);
+}
+
+.ae-quick__input:focus-visible {
+  outline: none;
+}
+
+.ae-quick__input::placeholder {
+  color: var(--text-3);
+}
+
+.ae-quick .ae-mic,
+.ae-quick .ae-send {
+  width: 30px;
+  height: 30px;
+}
+
+.ae-quick .ae-mic {
+  border-color: transparent;
+  background: transparent;
+}
+
+.ae-quick .ae-mic[data-active] {
+  background: var(--mic-fill);
+}
+
+/* In this small window notices sit in the layout instead of floating over it. */
+.ae-notices--compact {
+  position: static;
+  width: auto;
+}
+
+/* The newest notice takes the status line's place inside the pill. */
+.ae-pill .ae-notices--compact {
+  display: block;
+  min-width: 0;
+}
+
+.ae-pill .ae-notice {
+  grid-template-columns: 14px minmax(0, 1fr) auto;
+  gap: 6px;
+  align-items: center;
+  height: 24px;
+  padding: 0 0 0 var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  box-shadow: none;
+  animation: ae-fade var(--dur) var(--ease-out);
+}
+
+.ae-pill .ae-notice__icon {
+  margin-top: 0;
+}
+
+.ae-pill .ae-notice__text {
+  overflow: hidden;
+  font-size: var(--text-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Kept for screen readers; there is no room to show it. */
+.ae-pill .ae-notice__detail {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.ae-pill .ae-notice .ae-iconbtn {
+  width: 24px;
+  height: 24px;
+}
+
+/* ------------------------------------------------------------------ expanded panel */
+
+.ae-assistant__panel {
+  display: grid;
+  flex: 1;
+  align-content: start;
+  gap: 10px;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--space-3);
+  border: 1px solid var(--glass-line);
+  border-radius: var(--radius-xl);
+  background: var(--surface-raised);
+  box-shadow: 0 2px 8px rgba(11, 22, 38, 0.18);
+  animation: ae-rise var(--dur) var(--ease-out);
+}
+
+.ae-assistant__panel .ae-notice {
+  box-shadow: none;
+}
+
+.ae-assistant__panel .ae-consent,
+.ae-assistant__panel .ae-banner {
+  padding: 10px var(--space-3);
+  border-radius: var(--radius-md);
+}
+
+.ae-thread--compact .ae-step {
+  padding-bottom: 10px;
+}
+
+.ae-thread--compact .ae-step__summary {
+  font-size: var(--text-sm);
+}
+
+/* ------------------------------------------------------------------ gates inside the small window */
+
+/* A pending gate becomes a sheet that fills the window: no scrim over the transparent margin. */
+.ae-assistant .ae-modal {
+  padding: 6px;
+  place-items: stretch;
+}
+
+.ae-assistant .ae-modal__scrim {
+  display: none;
+}
+
+.ae-assistant .ae-modal__panel {
+  width: 100%;
+  border-radius: var(--radius-xl);
+  box-shadow: 0 2px 8px rgba(11, 22, 38, 0.18);
+}
+
+.ae-assistant .ae-gate__facts {
+  gap: var(--space-4);
+}
+
+.ae-assistant .ae-gate__actions {
+  flex-wrap: wrap;
+}

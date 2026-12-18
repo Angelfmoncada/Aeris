@@ -22,8 +22,9 @@ def _candidates() -> list[Path]:
     bundle = getattr(sys, "_MEIPASS", None)
     if bundle:
         out.append(Path(bundle) / "aeris_engine" / "protocol" / SCHEMA_NAME)
-    # Development checkout: <repo>/engine/src/aeris_engine/protocol -> <repo>/protocol
-    out.append(here.parents[4] / "protocol" / SCHEMA_NAME)
+    # Development checkout: <repo>/engine/src/aeris_engine/protocol -> <repo>/protocol. Slicing
+    # (not indexing) keeps a shallow install path from raising IndexError.
+    out.extend(parent / "protocol" / SCHEMA_NAME for parent in here.parents[3:5])
     return out
 
 

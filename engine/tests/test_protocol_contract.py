@@ -10,8 +10,8 @@ from typing import Any
 
 import pytest
 
-from aeris_engine.protocol import media
-from aeris_engine.protocol.rpc import INVALID_PARAMS, RpcError, RpcPeer
+from aeris_engine.protocol import media, schema
+from aeris_engine.protocol.rpc import FORBIDDEN, INVALID_PARAMS, RpcError, RpcPeer
 from aeris_engine.protocol.schema import def_validator, first_error, first_error_location, load_schema, methods
 
 EXAMPLES = Path(__file__).resolve().parents[2] / "protocol" / "examples"
@@ -139,3 +139,33 @@ async def test_invalid_host_messages_are_refused_and_logged_without_values(caplo
     assert "invalid apps.list result from the peer at windows/0 (required)" in caplog.text
     assert "invalid params at foreground (oneOf)" in caplog.text
     assert "TOPSECRET" not in caplog.text
+
+
+async def test_an_engine_peer_without_a_role_refuses_role_restricted_methods() -> None:
+    engine_end, client_end = _pipes()
+    engine = RpcPeer(engine_end, side="engine", role=None)
+    client = RpcPeer(client_end, side="client", role="host")
+    handled: list[str] = []
+
+    async def handler(method: str, params: dict[str, Any]) -> Any:
+        handled.append(method)
+        return {"items": []}
+
+    engine.on_request = handler
+    runners = [asyncio.create_task(engine.run()), asyncio.create_task(client.run())]
+    try:
+        with pytest.raises(RpcError) as err:
+            await client.request("task.list", {}, timeout=5)
+        assert err.value.code == FORBIDDEN
+        assert handled == []  # fail-closed: a peer whose role is unknown reaches no handler
+    finally:
+        for task in runners:
+            task.cancel()
+
+
+def test_schema_lookup_survives_a_shallow_install(monkeypatch: pytest.MonkeyPatch) -> None:
+    shallow = Path(Path.cwd().anchor) / "schema.py"
+    monkeypatch.setattr(schema, "__file__", str(shallow))
+    assert schema._candidates()[0] == shallow.parent / schema.SCHEMA_NAME  # no IndexError
+    monkeypatch.undo()
+    assert any(path.is_file() for path in schema._candidates())  # the checkout still finds it

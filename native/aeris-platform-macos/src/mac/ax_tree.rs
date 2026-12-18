@@ -8,8 +8,8 @@ use objc2_application_services::{AXError, AXUIElement};
 use objc2_core_foundation::{CFArray, CFRetained, CFString, CFType};
 
 use super::ax::{
-    Element, Node, Snapshot, State, application, ax_error, attr, attr_element, attr_elements,
-    attrs, boolean, names_array, number, point, rect_of, size, string, window_number,
+    Element, Node, Snapshot, State, application, attr, attr_element, attr_elements, attrs,
+    ax_error, boolean, names_array, number, point, rect_of, size, string, window_number,
 };
 use super::{display, windows};
 use crate::coords::window_id;
@@ -132,7 +132,9 @@ pub(crate) fn describe(el: &AXUIElement, names: &CFArray<CFString>) -> Result<De
         enabled: boolean(get(ENABLED)).unwrap_or(true),
         focused: boolean(get(FOCUSED)).unwrap_or(false),
         password,
-        checked: (ax_role != "AXDisclosureTriangle").then_some(state).flatten(),
+        checked: (ax_role != "AXDisclosureTriangle")
+            .then_some(state)
+            .flatten(),
         expanded,
         selected: boolean(get(SELECTED)),
         ax_role,
@@ -148,10 +150,7 @@ pub(crate) fn find_window(pid: u32, number: u32) -> Result<Element, PlatformErro
     let app = application(pid)
         .ok_or_else(|| PlatformError::not_found(format!("{} has no app", window_id(number))))?;
     let candidates = attr_elements(&app, "AXWindows", 64);
-    if let Some(found) = candidates
-        .iter()
-        .find(|w| window_number(w) == Some(number))
-    {
+    if let Some(found) = candidates.iter().find(|w| window_number(w) == Some(number)) {
         return Ok(found.clone());
     }
     let target = windows::by_number(number).map(|w| w.bounds);
@@ -261,7 +260,7 @@ pub(crate) fn snapshot(
     let screen = display::active()?
         .iter()
         .map(|d| d.bounds)
-        .reduce(|a, b| union(a, b))
+        .reduce(union)
         .unwrap_or_default();
     let mut walk = Walk {
         names: attr_names(),
@@ -289,7 +288,7 @@ pub(crate) fn snapshot(
             continue;
         }
         let room = walk.max_nodes.saturating_sub(walk.elements.len());
-        let children = attr_elements(&el, "AXChildren", room.min(CHILDREN_MAX).max(1));
+        let children = attr_elements(&el, "AXChildren", room.clamp(1, CHILDREN_MAX));
         for child in children.into_iter().rev() {
             stack.push((child, depth + 1, child_clip));
         }

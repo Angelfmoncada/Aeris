@@ -1,7 +1,14 @@
 import type { Bridge } from "../bridge/client";
 import { parseBridgeError, RPC_CODES } from "../bridge/errors";
 import { parseTaskList, parseTaskSummary } from "../bridge/guards";
-import type { DesktopConfigPatch, Mode, SetDesktopConfigResult, TaskSource, WindowLabel } from "../bridge/types";
+import type {
+  DesktopConfigPatch,
+  Mode,
+  SetDesktopConfigResult,
+  TaskSource,
+  TaskSummary,
+  WindowLabel,
+} from "../bridge/types";
 import type { MessageKey, Translate, Vars } from "../i18n";
 import { describeError, errorText, isConsentRefusal, isNotFound, isUnavailable } from "../lib/errors";
 import { makeId } from "../lib/format";
@@ -65,6 +72,8 @@ export interface AppCommands {
   /** The voice stream ended on its own (final transcript, host released the microphone). */
   micStreamEnded(streamId?: string): void;
   loadTasks(): Promise<void>;
+  /** Stores task summaries fetched by a view (does not add them to the conversation). */
+  mergeTasks(items: readonly TaskSummary[]): void;
   showWindow(label: WindowLabel): Promise<void>;
   hideWindow(label: WindowLabel): Promise<void>;
   quitApp(): Promise<void>;
@@ -368,6 +377,8 @@ export function createCommands(deps: CommandDeps): AppCommands {
         reportError(error);
       }
     },
+
+    mergeTasks: (items) => dispatch({ type: "tasks/loaded", items }),
 
     async showWindow(label) {
       try {

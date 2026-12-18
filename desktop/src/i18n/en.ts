@@ -177,6 +177,7 @@ export const en: Record<MessageKey, string> = {
   "mic.listening": "Listening… press again to finish",
   "mic.notAvailable": "Voice input isn't available yet.",
   "mic.needsEngine": "Voice needs the engine connected.",
+  "mic.stopWithHotkey": "To finish, press {combo} again.",
 
   "consent.screen.title": "Aeris needs to see the screen",
   "consent.screen.body": "Without this permission Aeris can't observe or act. It only captures while working on a task and shows “Capturing screen” the whole time.",
@@ -185,6 +186,7 @@ export const en: Record<MessageKey, string> = {
   "consent.mic.body": "The microphone is only used while you talk to Aeris, and “Microphone on” stays visible the whole time.",
   "consent.mic.grant": "Allow using the microphone",
   "consent.granted": "Permission granted. Try again.",
+  "consent.inMain": "For your safety, permissions are only granted in the main Aeris window (also under Settings, Privacy).",
 
   "plan.title": "Plan ready for review",
   "plan.body": "Aeris hasn't done anything yet. Review the steps and choose how to run them.",
@@ -221,7 +223,8 @@ export const en: Record<MessageKey, string> = {
   "confirm.deny": "Deny",
   "confirm.countdown": "Denied automatically in {seconds} s.",
   "confirm.expired": "Time's up: the action was not performed.",
-  "confirm.enterNote": "For safety, Enter doesn't approve high-risk actions.",
+  "confirm.enterNote": "For safety, Enter never approves: click or press Space.",
+  "gate.describedByAssistant": "Described by the assistant; Aeris has not verified it.",
   "confirm.more": "{count} more waiting",
   "confirm.notPending": "That request was no longer pending.",
 
@@ -280,6 +283,7 @@ export const en: Record<MessageKey, string> = {
   "settings.needsEngine": "The engine stores these settings. Connect it to see and change them.",
   "settings.outOfRange": "Use a value between {min} and {max}.",
   "settings.tooLong": "Up to {max} characters.",
+  "settings.required": "Enter a value.",
 
   "agent.group.modes": "Modes",
   "agent.group.limits": "Limits",
@@ -489,6 +493,7 @@ export const en: Record<MessageKey, string> = {
 
   "about.tagline": "A desktop agent that sees, understands and acts with you.",
   "about.version": "Version {version}",
+  "about.versionLabel": "Version",
   "about.platform": "Platform",
   "about.engine": "Engine",
   "about.performance": "Measured performance",

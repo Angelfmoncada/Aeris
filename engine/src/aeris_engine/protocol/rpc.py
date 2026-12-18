@@ -225,7 +225,7 @@ class RpcPeer:
         expected_from = "client" if self.side == "engine" else "engine"
         if spec.direction != expected_from or (spec.kind == "request") != is_request:
             return RpcError(METHOD_NOT_FOUND, f"method not allowed in this direction: {method}")
-        if self.side == "engine" and spec.roles and self.role is not None and self.role not in spec.roles:
+        if self.side == "engine" and spec.roles and (self.role is None or self.role not in spec.roles):
             return RpcError(FORBIDDEN, f"{method} is not allowed for role {self.role}")
         if not isinstance(params, dict):
             return RpcError(INVALID_PARAMS, "params must be an object")

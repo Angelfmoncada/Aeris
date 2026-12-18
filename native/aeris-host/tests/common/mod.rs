@@ -2,12 +2,15 @@
 //! Every test binary compiles this module, and none uses all of it.
 #![allow(dead_code, clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use aeris_host::{HostStatus, UiBridge, UiFuture};
 use aeris_platform::desktop::{ElementOp, EventSink, TreeLimits};
-use aeris_platform::{Bgra, Desktop, DesktopEvent, ElementProbe, KeyCombo, PlatformError};
+use aeris_platform::{
+    AudioDevice, Bgra, Desktop, DesktopEvent, ElementProbe, KeyCombo, MicEvent, MicSink, MicStream,
+    PlatformError, SpeakerStream,
+};
 use aeris_protocol::{
     ActVia, AppIdentity, ConfirmBy, Display, ElementAction, ElementSnapshot, MouseButton, Point,
     Rect, ScrollDirection, UiConfirmParams, UiConfirmResult, UiElement, UiRequestControlParams,
@@ -98,6 +101,108 @@ pub fn elements() -> Vec<UiElement> {
     ]
 }
 
+/// A scripted microphone: a 440 Hz tone in 10 ms packets while a stream is open.
+#[derive(Default)]
+pub struct FakeMic {
+    /// The adapter can record (otherwise `microphones()` fails like an unsupported platform).
+    pub available: AtomicBool,
+    /// A stream is recording right now.
+    pub live: Arc<AtomicBool>,
+    /// Simulate the device being unplugged: the open stream ends by itself.
+    pub unplug: Arc<AtomicBool>,
+}
+
+struct FakeMicStream {
+    stop: Arc<AtomicBool>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl MicStream for FakeMicStream {
+    fn device_name(&self) -> &str {
+        "Test microphone"
+    }
+}
+
+impl Drop for FakeMicStream {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        if let Some(thread) = self.thread.take() {
+            thread.join().unwrap();
+        }
+    }
+}
+
+/// A scripted speaker: keeps every sample it is asked to play.
+#[derive(Default)]
+pub struct FakeSpeaker {
+    /// The adapter can play (otherwise `speakers()` fails like an unsupported platform).
+    pub available: AtomicBool,
+    /// Every sample played, in order, across streams.
+    pub played: Arc<Mutex<Vec<i16>>>,
+    /// "open <device> <rate>" and "close", in order.
+    pub events: Arc<Mutex<Vec<String>>>,
+    /// Streams open right now.
+    pub open: Arc<AtomicUsize>,
+    /// The device still holds audio: `drained()` stays false while this is set.
+    pub holding: Arc<AtomicBool>,
+    /// Simulate the device being unplugged: playing fails from then on.
+    pub unplugged: Arc<AtomicBool>,
+    /// Times a stream started to open (counted before the delay below).
+    pub open_calls: AtomicUsize,
+    /// Simulate a slow device: opening a stream takes this many milliseconds.
+    pub open_delay_ms: AtomicU64,
+}
+
+impl FakeSpeaker {
+    pub fn samples(&self) -> Vec<i16> {
+        self.played.lock().unwrap().clone()
+    }
+
+    pub fn events(&self) -> Vec<String> {
+        self.events.lock().unwrap().clone()
+    }
+
+    pub fn open_now(&self) -> usize {
+        self.open.load(Ordering::SeqCst)
+    }
+}
+
+struct FakeSpeakerStream {
+    played: Arc<Mutex<Vec<i16>>>,
+    events: Arc<Mutex<Vec<String>>>,
+    open: Arc<AtomicUsize>,
+    holding: Arc<AtomicBool>,
+    unplugged: Arc<AtomicBool>,
+}
+
+impl SpeakerStream for FakeSpeakerStream {
+    fn device_name(&self) -> &str {
+        "Test speaker"
+    }
+
+    fn play(&mut self, samples: &[i16]) -> Result<(), PlatformError> {
+        if self.unplugged.load(Ordering::SeqCst) {
+            return Err(PlatformError::not_found("the test speaker was unplugged"));
+        }
+        self.played.lock().unwrap().extend_from_slice(samples);
+        Ok(())
+    }
+
+    fn drained(&self) -> Result<bool, PlatformError> {
+        if self.unplugged.load(Ordering::SeqCst) {
+            return Err(PlatformError::not_found("the test speaker was unplugged"));
+        }
+        Ok(!self.holding.load(Ordering::SeqCst))
+    }
+}
+
+impl Drop for FakeSpeakerStream {
+    fn drop(&mut self) {
+        self.events.lock().unwrap().push("close".into());
+        self.open.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 #[derive(Default)]
 pub struct FakeDesktop {
     pub log: Mutex<Vec<String>>,
@@ -105,6 +210,8 @@ pub struct FakeDesktop {
     pub sink: Mutex<Option<EventSink>>,
     pub cursor: Mutex<Point>,
     pub held: Mutex<Vec<String>>,
+    pub mic: FakeMic,
+    pub speaker: FakeSpeaker,
 }
 
 impl FakeDesktop {
@@ -298,6 +405,101 @@ impl Desktop for FakeDesktop {
     }
     fn stop_speaking(&self) {
         self.record("stop speaking");
+    }
+    fn microphones(&self) -> aeris_platform::desktop::Result<Vec<AudioDevice>> {
+        if !self.mic.available.load(Ordering::SeqCst) {
+            return Err(PlatformError::unsupported("no microphone support"));
+        }
+        Ok(vec![AudioDevice {
+            id: "mic-a".into(),
+            name: "Test microphone".into(),
+            default: true,
+        }])
+    }
+    fn open_microphone(
+        &self,
+        device_id: Option<&str>,
+        sample_rate: u32,
+        mut sink: MicSink,
+    ) -> aeris_platform::desktop::Result<Box<dyn MicStream>> {
+        if !self.mic.available.load(Ordering::SeqCst) {
+            return Err(PlatformError::unsupported("no microphone support"));
+        }
+        self.record(format!(
+            "mic open {} {sample_rate}",
+            device_id.unwrap_or("default")
+        ));
+        let stop = Arc::new(AtomicBool::new(false));
+        let (flag, live, unplug) = (
+            Arc::clone(&stop),
+            Arc::clone(&self.mic.live),
+            Arc::clone(&self.mic.unplug),
+        );
+        live.store(true, Ordering::SeqCst);
+        let thread = std::thread::spawn(move || {
+            let packet = (sample_rate / 100) as usize;
+            let step = 440.0 * std::f64::consts::TAU / f64::from(sample_rate);
+            let mut phase = 0.0f64;
+            while !flag.load(Ordering::SeqCst) {
+                if unplug.swap(false, Ordering::SeqCst) {
+                    sink(MicEvent::Ended("the test microphone was unplugged"));
+                    break;
+                }
+                let samples: Vec<i16> = (0..packet)
+                    .map(|_| {
+                        phase += step;
+                        (phase.sin() * 8000.0) as i16
+                    })
+                    .collect();
+                sink(MicEvent::Audio(&samples));
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            live.store(false, Ordering::SeqCst);
+        });
+        Ok(Box::new(FakeMicStream {
+            stop,
+            thread: Some(thread),
+        }))
+    }
+    fn speakers(&self) -> aeris_platform::desktop::Result<Vec<AudioDevice>> {
+        if !self.speaker.available.load(Ordering::SeqCst) {
+            return Err(PlatformError::unsupported("no speaker support"));
+        }
+        Ok(vec![AudioDevice {
+            id: "spk-a".into(),
+            name: "Test speaker".into(),
+            default: true,
+        }])
+    }
+    fn open_speaker(
+        &self,
+        device_id: Option<&str>,
+        sample_rate: u32,
+    ) -> aeris_platform::desktop::Result<Box<dyn SpeakerStream>> {
+        let speaker = &self.speaker;
+        if !speaker.available.load(Ordering::SeqCst) {
+            return Err(PlatformError::unsupported("no speaker support"));
+        }
+        if speaker.unplugged.load(Ordering::SeqCst) {
+            return Err(PlatformError::not_found("no speaker is connected"));
+        }
+        speaker.open_calls.fetch_add(1, Ordering::SeqCst);
+        let delay = speaker.open_delay_ms.load(Ordering::SeqCst);
+        if delay > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(delay));
+        }
+        speaker.events.lock().unwrap().push(format!(
+            "open {} {sample_rate}",
+            device_id.unwrap_or("default")
+        ));
+        speaker.open.fetch_add(1, Ordering::SeqCst);
+        Ok(Box::new(FakeSpeakerStream {
+            played: Arc::clone(&speaker.played),
+            events: Arc::clone(&speaker.events),
+            open: Arc::clone(&speaker.open),
+            holding: Arc::clone(&speaker.holding),
+            unplugged: Arc::clone(&speaker.unplugged),
+        }))
     }
 }
 

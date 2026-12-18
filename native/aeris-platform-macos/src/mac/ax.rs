@@ -100,10 +100,14 @@ impl Ax {
             Ok(result) => result,
             Err(mpsc::RecvTimeoutError::Timeout) => {
                 // The worker is stuck on a hung app: leave it behind and start a fresh one.
-                if let Ok(new_tx) = spawn()
-                    && let Ok(mut tx) = self.tx.lock()
-                {
-                    *tx = new_tx;
+                tracing::warn!("an app's accessibility interface hung; starting a fresh worker");
+                match spawn() {
+                    Ok(new_tx) => {
+                        if let Ok(mut tx) = self.tx.lock() {
+                            *tx = new_tx;
+                        }
+                    }
+                    Err(e) => tracing::error!("could not restart accessibility: {e}"),
                 }
                 Err(PlatformError::new(
                     ErrorKind::Timeout,
@@ -120,16 +124,20 @@ impl Ax {
 /// Error of an AX call, as the host understands it.
 pub(crate) fn ax_error(error: AXError, what: &str) -> PlatformError {
     match error {
-        AXError::InvalidUIElement => {
-            PlatformError::new(ErrorKind::Stale, format!("{what}: the element no longer exists"))
-        }
+        AXError::InvalidUIElement => PlatformError::new(
+            ErrorKind::Stale,
+            format!("{what}: the element no longer exists"),
+        ),
         AXError::CannotComplete => PlatformError::new(
             ErrorKind::Timeout,
             format!("{what}: the app did not answer in time"),
         ),
         AXError::APIDisabled => PlatformError::new(
-            ErrorKind::Denied,
-            format!("{what}: macOS has not allowed Aeris to use accessibility"),
+            ErrorKind::PermissionDenied,
+            format!(
+                "{what}: macOS has not allowed Aeris to use accessibility: turn on Aeris in \
+                 System Settings > Privacy & Security > Accessibility"
+            ),
         ),
         AXError::AttributeUnsupported | AXError::ActionUnsupported | AXError::NotImplemented => {
             PlatformError::unsupported(format!("{what}: the element does not support it"))
@@ -254,7 +262,10 @@ pub(crate) fn attr_string(el: &AXUIElement, name: &str) -> Option<String> {
 }
 
 pub(crate) fn attr_bool(el: &AXUIElement, name: &str) -> Option<bool> {
-    attr(el, name).ok().flatten().and_then(|v| boolean(Some(&v)))
+    attr(el, name)
+        .ok()
+        .flatten()
+        .and_then(|v| boolean(Some(&v)))
 }
 
 pub(crate) fn attr_element(el: &AXUIElement, name: &str) -> Option<Element> {
@@ -311,15 +322,6 @@ pub(crate) fn perform(el: &AXUIElement, action: &str) -> Result<(), AXError> {
     }
 }
 
-pub(crate) fn pid_of(el: &AXUIElement) -> Option<u32> {
-    let mut pid: libc::pid_t = 0;
-    // SAFETY: `pid` is a valid out pointer.
-    let status = unsafe { el.pid(NonNull::from(&mut pid)) };
-    (status == AXError::Success)
-        .then(|| u32::try_from(pid).ok())
-        .flatten()
-}
-
 pub(crate) fn application(pid: u32) -> Option<Element> {
     let pid = libc::pid_t::try_from(pid).ok()?;
     // SAFETY: creating an application element for a pid has no other preconditions.
@@ -332,11 +334,11 @@ type GetWindowFn = unsafe extern "C" fn(*const c_void, *mut u32) -> AXError;
 /// API, so it is looked up at run time and callers fall back to matching frames without it.
 fn get_window_fn() -> Option<GetWindowFn> {
     static ADDRESS: OnceLock<Option<usize>> = OnceLock::new();
-    let address = *ADDRESS.get_or_init(|| {
+    let address = (*ADDRESS.get_or_init(|| {
         // SAFETY: looking up a symbol by a NUL-terminated name in the loaded images.
         let symbol = unsafe { libc::dlsym(libc::RTLD_DEFAULT, c"_AXUIElementGetWindow".as_ptr()) };
         (!symbol.is_null()).then_some(symbol as usize)
-    })?;
+    }))?;
     // SAFETY: the symbol is the C function `AXError _AXUIElementGetWindow(AXUIElementRef,
     // CGWindowID *)`, whose signature this type mirrors.
     Some(unsafe { std::mem::transmute::<usize, GetWindowFn>(address) })

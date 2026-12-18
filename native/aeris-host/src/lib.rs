@@ -14,12 +14,14 @@ mod link;
 mod perception;
 mod shared;
 mod sidecar;
+mod speaker;
 mod supervisor;
 mod ui_flow;
+mod voice;
 
 use std::sync::Arc;
 
-pub use aeris_platform::Desktop;
+pub use aeris_platform::{AudioDevice, Desktop};
 pub use api::{
     CaptureTarget, Consent, EngineState, EngineStatus, HostError, HostStatus, HotkeyAction,
     HotkeyFailure, HotkeyMap, LastInterrupt, UiBridge, UiFuture,
@@ -73,6 +75,7 @@ pub fn start_with_desktop(
     let restart = Arc::new(Notify::new());
     events::start(&core, shutdown_rx.clone());
     events::start_ticker(&core, shutdown_rx.clone());
+    speaker::start(&core, shutdown_rx.clone());
     core.publish();
     let supervisor = runtime.spawn(supervisor::run(
         Arc::clone(&core),

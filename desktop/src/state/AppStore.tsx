@@ -7,9 +7,11 @@ import {
   useReducer,
   useRef,
   useState,
+  type Dispatch,
   type ReactNode,
 } from "react";
 import { collectUnlisteners, type Bridge } from "../bridge/client";
+import type { HostStatus } from "../bridge/types";
 import {
   createTranslator,
   I18nProvider,
@@ -19,10 +21,12 @@ import {
   type Translate,
 } from "../i18n";
 import { useDocumentLanguage, useTheme } from "../lib/hooks";
-import { createCommands, initialUi, type AppCommands, type UiState } from "./commands";
+import type { Action } from "./actions";
+import { createCommands, initialUi, type AppCommands, type ConsentKind, type UiState } from "./commands";
 import { appReducer, engineConnected, initialState, notificationToAction, type AppState } from "./root";
 
 export interface Store {
+  bridge: Bridge;
   state: AppState;
   ui: UiState;
   commands: AppCommands;
@@ -74,10 +78,11 @@ export function AppStoreProvider({ bridge, children }: ProviderProps) {
   }, [connected, commands]);
 
   useMicWatch(ui.micStreamId, state.host?.mic_active === true, connected, commands);
+  useConsentWatch(ui.consentPrompt, state.host, commands);
 
   const value = useMemo<Store>(
-    () => ({ state, ui, commands, language, connected }),
-    [state, ui, commands, language, connected],
+    () => ({ bridge, state, ui, commands, language, connected }),
+    [bridge, state, ui, commands, language, connected],
   );
   return (
     <StoreContext.Provider value={value}>
@@ -92,7 +97,7 @@ export function useStore(): Store {
   return store;
 }
 
-function useShellEvents(bridge: Bridge, dispatch: (action: Parameters<typeof appReducer>[1]) => void, commands: AppCommands) {
+function useShellEvents(bridge: Bridge, dispatch: Dispatch<Action>, commands: AppCommands) {
   useEffect(() => {
     let hostEventSeen = false;
     const dispose = collectUnlisteners(
@@ -135,6 +140,15 @@ function useShellEvents(bridge: Bridge, dispatch: (action: Parameters<typeof app
     );
     return dispose;
   }, [bridge, dispatch, commands]);
+}
+
+/** Hides a consent request once that permission is granted, from this window or another one. */
+function useConsentWatch(prompt: ConsentKind | null, host: HostStatus | null, commands: AppCommands) {
+  useEffect(() => {
+    if (prompt === null || !host) return;
+    const granted = prompt === "screen" ? host.consent.screen : host.consent.microphone;
+    if (granted) commands.dismissConsentPrompt();
+  }, [prompt, host, commands]);
 }
 
 /** Clears the local voice stream once the host releases the microphone or the engine goes away. */

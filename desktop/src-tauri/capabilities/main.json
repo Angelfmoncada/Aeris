@@ -1,0 +1,32 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "main-window",
+  "description": "Main Aeris window: conversation, tasks, history, settings and onboarding. Own title bar (drag, minimize, maximize), monitor list for the settings, events and every shell command.",
+  "windows": [
+    "main"
+  ],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "core:window:allow-start-dragging",
+    "core:window:allow-internal-toggle-maximize",
+    "core:window:allow-minimize",
+    "core:window:allow-toggle-maximize",
+    "core:window:allow-is-maximized",
+    "core:window:allow-available-monitors",
+    "core:window:allow-primary-monitor",
+    "allow-engine-call",
+    "allow-confirm-reply",
+    "allow-control-reply",
+    "allow-emergency-stop",
+    "allow-host-status",
+    "allow-set-consent",
+    "allow-get-desktop-config",
+    "allow-set-desktop-config",
+    "allow-app-info",
+    "allow-show-window",
+    "allow-hide-window",
+    "allow-quit-app",
+    "allow-restart-engine"
+  ]
+}

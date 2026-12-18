@@ -35,7 +35,11 @@ impl ClickCounter {
                     && (at.0 - p.0).abs() <= CLICK_SLOP
                     && (at.1 - p.1).abs() <= CLICK_SLOP =>
             {
-                if n >= 3 { 1 } else { n + 1 }
+                if n >= 3 {
+                    1
+                } else {
+                    n + 1
+                }
             }
             _ => 1,
         };
@@ -58,7 +62,10 @@ pub(crate) enum TextPiece {
     Enter,
     Tab,
     /// One character as UTF-16 (`len` is 1 or 2 units).
-    Char { units: [u16; 2], len: usize },
+    Char {
+        units: [u16; 2],
+        len: usize,
+    },
 }
 
 /// Typing steps for `text`: line breaks (any convention) become Enter, tabs become Tab.

@@ -135,8 +135,14 @@ mod tests {
         let t = Instant::now();
         assert!(s.on_mouse(t, (0.0, 0.0), true, false).is_empty());
         // Aeris moved the pointer far away, then 1 pt of sensor jitter.
-        assert!(s.on_mouse(later(t, 5), (900.0, 700.0), true, true).is_empty());
-        assert!(s.on_mouse(later(t, 10), (901.0, 700.0), true, false).is_empty());
+        assert!(
+            s.on_mouse(later(t, 5), (900.0, 700.0), true, true)
+                .is_empty()
+        );
+        assert!(
+            s.on_mouse(later(t, 10), (901.0, 700.0), true, false)
+                .is_empty()
+        );
     }
 
     #[test]
@@ -155,8 +161,14 @@ mod tests {
         let mut s = Takeover::default();
         let t = Instant::now();
         assert!(s.on_mouse(t, (10.0, 10.0), true, false).is_empty());
-        assert!(s.on_mouse(later(t, 10), (13.0, 10.0), true, false).is_empty());
-        assert!(s.on_mouse(later(t, 1010), (16.0, 10.0), true, false).is_empty());
+        assert!(
+            s.on_mouse(later(t, 10), (13.0, 10.0), true, false)
+                .is_empty()
+        );
+        assert!(
+            s.on_mouse(later(t, 1010), (16.0, 10.0), true, false)
+                .is_empty()
+        );
     }
 
     #[test]
@@ -167,7 +179,10 @@ mod tests {
             s.on_mouse(t, (1.0, 1.0), false, false),
             vec![Signal::UserInput { keyboard: false }]
         );
-        assert!(s.on_mouse(later(t, 50), (1.0, 1.0), false, false).is_empty());
+        assert!(
+            s.on_mouse(later(t, 50), (1.0, 1.0), false, false)
+                .is_empty()
+        );
         assert_eq!(
             s.on_key_down(later(t, 300), false, false, false),
             vec![Signal::UserInput { keyboard: true }]

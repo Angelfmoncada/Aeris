@@ -100,6 +100,28 @@ def test_excluded_apps_are_blocked() -> None:
     assert v.decision == "block"
 
 
+@pytest.mark.parametrize(
+    ("foreground", "excluded"),
+    [
+        ("KeePass.exe", "keepass"),  # the list may leave out ".exe"
+        ("keepass", "keepass.exe"),  # macOS names have no ".exe"
+        ("C:\\Program Files\\KeePass\\KeePass.exe", "keepass.exe"),
+        ("keychain access", "Keychain Access"),
+    ],
+)
+def test_excluded_apps_match_like_the_host(foreground: str, excluded: str) -> None:
+    v = verdict({"op": "click", "target": "e1"}, foreground_process=foreground, excluded_apps=frozenset({excluded}))
+    assert v.decision == "block" and v.category == "excluded_app"
+
+
+def test_excluded_apps_match_whole_names_only() -> None:
+    # Like the host: excluding "keepass" does not exclude a different app whose name starts the same.
+    v = verdict(
+        {"op": "click", "target": "e1"}, foreground_process="KeePassXC.exe", excluded_apps=frozenset({"keepass"})
+    )
+    assert v.category != "excluded_app"
+
+
 def test_scope_check_requires_confirmation_outside_task_apps() -> None:
     v = verdict(
         {"op": "click", "target": "e1"},

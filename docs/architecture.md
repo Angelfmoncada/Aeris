@@ -144,12 +144,14 @@ Implementación: `engine/src/aeris_engine/agent/runner.py`.
 
 ## 4. Percepción
 
-- **Captura en Windows** ([ADR-0004](adr/0004-captura-y-accesibilidad-windows.md)):
-  - GDI `BitBlt` (`SRCCOPY | CAPTUREBLT`) para monitores;
-  - `PrintWindow` (`PW_RENDERFULLCONTENT`) para ventanas, aunque estén tapadas.
-  - **La especificación exige Windows Graphics Capture + Direct3D 11 + Desktop Duplication**,
-    con GDI/PrintWindow como respaldo. A 2026-12-17 no existen en el código: es la brecha G2
-    (⏳) de la Fase 4.
+- **Captura en Windows** ([ADR-0004](adr/0004-captura-y-accesibilidad-windows.md)), en un hilo
+  propio (`win/capture.rs`):
+  - monitores: Desktop Duplication (DXGI) por salida, con dos `DwmFlush` antes de copiar para no
+    servir un frame anterior. Lo que falle se rellena con GDI `BitBlt` (`SRCCOPY | CAPTUREBLT`);
+  - ventanas: Windows Graphics Capture (Direct3D 11), con `PrintWindow` (`PW_RENDERFULLCONTENT`)
+    de respaldo, aunque estén tapadas. Antes de capturar se rechazan las ventanas con
+    `WDA_EXCLUDEFROMCAPTURE` y las minimizadas;
+  - si el hilo se bloquea más de 3 s, la captura usa GDI/PrintWindow durante 30 s.
 - **Control de cambios**: diferencia de miniaturas en escala de grises, independiente de la API de
   captura (`aeris-platform/src/pixels.rs`, `settle.rs`).
   - Cada frame lleva `change` (fracción cambiada) y, opcionalmente, `dirty` (regiones cambiadas).

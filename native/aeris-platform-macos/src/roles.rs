@@ -30,8 +30,14 @@ fn base_role(role: &str) -> &'static str {
         "AXRadioButton" => "radio",
         "AXLink" => "link",
         "AXImage" => "image",
-        "AXGroup" | "AXRadioGroup" | "AXSegmentedControl" | "AXColumn" | "AXProgressIndicator"
-        | "AXBusyIndicator" | "AXLevelIndicator" | "AXRelevanceIndicator" => "group",
+        "AXGroup"
+        | "AXRadioGroup"
+        | "AXSegmentedControl"
+        | "AXColumn"
+        | "AXProgressIndicator"
+        | "AXBusyIndicator"
+        | "AXLevelIndicator"
+        | "AXRelevanceIndicator" => "group",
         "AXTabGroup" => "tab",
         "AXWindow" | "AXSheet" => "window",
         "AXToolbar" => "toolbar",
@@ -59,7 +65,10 @@ pub(crate) fn is_secure(role: &str, subrole: Option<&str>) -> bool {
 
 /// Text fields that hold a single line (typing a newline there would submit or be dropped).
 pub(crate) fn is_single_line(role: &str) -> bool {
-    matches!(role, "AXTextField" | "AXComboBox" | "AXDateField" | "AXTimeField")
+    matches!(
+        role,
+        "AXTextField" | "AXComboBox" | "AXDateField" | "AXTimeField"
+    )
 }
 
 /// Elements whose `AXValue` is worth reading (never asked for secure fields).
@@ -86,7 +95,10 @@ pub(crate) fn reads_value(role: &str) -> bool {
 
 /// Elements whose `AXValue` is their on/off state.
 pub(crate) fn value_is_state(role: &str) -> bool {
-    matches!(role, "AXCheckBox" | "AXRadioButton" | "AXDisclosureTriangle")
+    matches!(
+        role,
+        "AXCheckBox" | "AXRadioButton" | "AXDisclosureTriangle"
+    )
 }
 
 /// On/off state of a checkbox-like value (mixed and unknown states give `None`).
@@ -180,7 +192,10 @@ mod tests {
     fn actions_follow_the_kind_of_element() {
         use ElementAction::*;
         assert_eq!(actions_for("button", "AXButton"), vec![Invoke]);
-        assert_eq!(actions_for("menuitem", "AXMenuBarItem"), vec![Invoke, Expand]);
+        assert_eq!(
+            actions_for("menuitem", "AXMenuBarItem"),
+            vec![Invoke, Expand]
+        );
         assert_eq!(actions_for("checkbox", "AXCheckBox"), vec![Toggle]);
         assert_eq!(actions_for("edit", "AXTextField"), vec![SetValue, Focus]);
         assert_eq!(
@@ -190,7 +205,10 @@ mod tests {
         assert_eq!(actions_for("pane", "AXScrollArea"), vec![Scroll]);
         assert!(actions_for("pane", "AXSplitGroup").is_empty());
         assert!(actions_for("text", "AXStaticText").is_empty());
-        assert_eq!(actions_for("combobox", "AXPopUpButton"), vec![Expand, Collapse]);
+        assert_eq!(
+            actions_for("combobox", "AXPopUpButton"),
+            vec![Expand, Collapse]
+        );
     }
 
     #[test]

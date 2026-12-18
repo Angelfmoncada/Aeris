@@ -8,12 +8,13 @@ from __future__ import annotations
 
 import asyncio
 import json
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
 from aeris_engine.agent.observation import Observation
-from aeris_engine.protocol.rpc import BUSY, FORBIDDEN, RpcError
+from aeris_engine.protocol.rpc import BUSY, FORBIDDEN, NOT_FOUND, RpcError
 from aeris_engine.safety.policy import SafetyEngine
 from tests.conftest import EngineFactory, Harness
 from tests.fakes import FakeHost, FakeUi
@@ -40,6 +41,15 @@ async def wait_for(predicate: Any, timeout: float = 5.0) -> None:
     async with asyncio.timeout(timeout):
         while not predicate():
             await asyncio.sleep(0.01)
+
+
+async def expect_error(call: Any, code: int) -> None:
+    try:
+        await call
+    except RpcError as exc:
+        assert exc.code == code, exc.message
+    else:
+        raise AssertionError(f"expected error {code}")
 
 
 async def test_types_text_and_completes(make_engine: EngineFactory) -> None:
@@ -405,6 +415,29 @@ async def test_stale_target_is_never_retried_blindly(make_engine: EngineFactory)
         await host.close()
 
 
+async def test_a_missing_os_permission_is_explained_not_blamed_on_the_app(make_engine: EngineFactory) -> None:
+    message = "macOS has not given Aeris the Accessibility permission; allow it in System Settings"
+    ui = FakeUi(refuse_with={"code": "permission_denied", "message": message})
+
+    def responder(messages: list[Any], turn: int) -> str:
+        if ui.executed:
+            return lines({"op": "done", "summary": "Necesito el permiso de Accesibilidad."})
+        return lines({"op": "invoke", "target": "e2"})
+
+    engine = await make_engine(responder=responder)
+    host = await engine.host(ui)
+    try:
+        await engine.wait_task(await start(host, "Pulsa el botón de guardar del documento"))
+        refused = [p for p in host.methods("task.step") if p["status"] == "refused"]
+        assert len(refused) == 1
+        assert "System Settings" in refused[0]["error"]
+        assert "administrator" not in refused[0]["error"]
+        feedback = prompt_text(engine.planner.calls[1])
+        assert "permission" in feedback and "do not retry" in feedback
+    finally:
+        await host.close()
+
+
 async def test_prose_without_actions_ends_with_no_progress(make_engine: EngineFactory) -> None:
     engine = await make_engine(responder=lambda messages, turn: "No estoy seguro de qué hacer.")
     host = await engine.host()
@@ -500,20 +533,28 @@ async def test_control_client_rules(make_engine: EngineFactory) -> None:
         else:
             raise AssertionError("actions from control clients must be disabled by default")
 
+        # Tasks observe and act: by default an external client can start none of them.
+        await expect_error(control.request("task.start", {"text": "otra", "mode": "background"}), FORBIDDEN)
+        await expect_error(control.request("task.start", {"text": "mira", "mode": "guide"}), FORBIDDEN)
+        assert "foreground" not in await control.request("session.status", {})
+
+        # The user's own task stays private and out of reach.
         task_id = await start(host, "Tarea del usuario")
         await wait_for(lambda: engine.planner.calls)
-        try:
-            await control.request("task.start", {"text": "otra", "mode": "background"})
-        except RpcError as exc:
-            assert exc.code == BUSY  # an external client never cancels the user's task
-        else:
-            raise AssertionError("control clients must not supersede a running task")
-        await host.client.request("task.cancel", {"task_id": task_id, "reason": "fin"})
-        await engine.wait_task(task_id)
+        assert "active_task" not in await control.request("session.status", {})
+        assert (await control.request("task.list", {}))["items"] == []
+        await expect_error(control.request("task.get", {"task_id": task_id}), NOT_FOUND)
+        assert (await control.request("task.cancel", {"task_id": task_id, "reason": "x"}))["ok"] is False
+        assert (await engine.app.tasks.get(task_id))["state"] == "running"
 
         await host.client.request(
             "settings.update", {"patch": {"privacy": {"mcp_allow_actions": True, "mcp_allow_capture": True}}}
         )
+        assert "foreground" in await control.request("session.status", {})
+        # an external client never supersedes the user's task
+        await expect_error(control.request("task.start", {"text": "otra", "mode": "background"}), BUSY)
+        await host.client.request("task.cancel", {"task_id": task_id, "reason": "fin"})
+        await engine.wait_task(task_id)
         elements = await control.request("screen.elements", {})
         assert any(e["id"] == "e2" for e in elements["elements"])
         result = await control.request("action.execute", action)
@@ -523,6 +564,45 @@ async def test_control_client_rules(make_engine: EngineFactory) -> None:
 
         dangerous = {"action": {"op": "key", "keys": "ctrl+alt+delete"}, "mode": "background"}
         assert (await control.request("action.execute", dangerous))["status"] == "blocked"
+    finally:
+        await control.close()
+        await host.close()
+
+
+async def test_host_only_methods_refuse_control_clients_at_every_layer(make_engine: EngineFactory) -> None:
+    from aeris_engine.client import EngineClient
+
+    engine = await make_engine(
+        responses=[lines({"op": "plan", "steps": ["Guardar"]}, {"op": "invoke", "target": "e2"}, {"op": "done"})]
+    )
+    host = await engine.host()
+    assert engine.tokens.control is not None
+    control = EngineClient(engine.url, "control", engine.tokens.control, name="test-control")
+    await control.connect()
+    stub: Any = SimpleNamespace(role="control")
+    handlers = engine.app.handlers
+    try:
+        task_id = await start(host, "Guarda el documento", mode="preview")
+        assert (await engine.wait_task(task_id))["state"] == "waiting_user"
+        calls = [
+            ("plan.approve", {"task_id": task_id, "mode": "background"}),
+            ("task.pause", {"task_id": task_id}),
+            ("task.resume", {"task_id": task_id}),
+        ]
+        for method, params in calls:
+            await expect_error(control.request(method, params), FORBIDDEN)  # the RPC layer
+            await expect_error(handlers.dispatch(stub, method, params), FORBIDDEN)  # the dispatcher
+        # The handlers hold their own gates too, should a future contract open them to control.
+        approve = {"task_id": task_id, "mode": "background"}
+        await expect_error(handlers.plan_approve(stub, approve), FORBIDDEN)  # opt-ins are off
+        await host.client.request(
+            "settings.update", {"patch": {"privacy": {"mcp_allow_actions": True, "mcp_allow_capture": True}}}
+        )
+        await expect_error(handlers.plan_approve(stub, approve), NOT_FOUND)  # not a task it started
+        assert (await handlers.task_resume(stub, {"task_id": task_id}))["ok"] is False
+        assert (await handlers.task_pause(stub, {"task_id": task_id}))["ok"] is False
+        assert (await engine.app.tasks.get(task_id))["state"] == "waiting_user"
+        assert host.ui.executed == []
     finally:
         await control.close()
         await host.close()

@@ -70,6 +70,7 @@ export function ControlDialog({ pending, emergencyCombo, platform, onReply, comp
         <div className="ae-gate__reason">
           <span className="ae-gate__label">{t("control.reasonLabel")}</span>
           <p>{params.reason}</p>
+          <p className="ae-gate__source">{t("gate.describedByAssistant")}</p>
         </div>
       ) : null}
       <div className="ae-gate__apps">

@@ -41,8 +41,9 @@ ENV_VARS: dict[str, tuple[str, ...]] = {
 
 
 class SecretStore:
-    def __init__(self, use_keyring: bool = True) -> None:
+    def __init__(self, use_keyring: bool = True, service: str = SERVICE) -> None:
         self._use_keyring = use_keyring
+        self._service = service  # keystore entry prefix; tests use their own, never the user's
         self._keyring_ok: bool | None = None
 
     def _keyring(self) -> Any:
@@ -68,7 +69,7 @@ class SecretStore:
         kr = self._keyring()
         if kr is not None:
             try:
-                value = kr.get_password(SERVICE, name)
+                value = kr.get_password(self._service, name)
             except Exception as exc:
                 log.warning("keystore read failed for %s: %s", name, type(exc).__name__)
                 value = None
@@ -87,7 +88,7 @@ class SecretStore:
         kr = self._keyring()
         if kr is not None:
             try:
-                if kr.get_password(SERVICE, name):
+                if kr.get_password(self._service, name):
                     return "keystore"
             except Exception as exc:
                 log.debug("keystore lookup failed: %s", type(exc).__name__)
@@ -105,7 +106,7 @@ class SecretStore:
         if kr is None:
             raise RuntimeError("no OS keystore available to store secrets")
         register_secret(value)
-        kr.set_password(SERVICE, name, value)
+        kr.set_password(self._service, name, value)
 
     def delete(self, name: str) -> None:
         if name not in SECRET_NAMES:
@@ -114,8 +115,8 @@ class SecretStore:
         if kr is None:
             return
         try:
-            old = kr.get_password(SERVICE, name)
-            kr.delete_password(SERVICE, name)
+            old = kr.get_password(self._service, name)
+            kr.delete_password(self._service, name)
             if old:
                 forget_secret(old)
         except Exception as exc:  # PasswordDeleteError when missing

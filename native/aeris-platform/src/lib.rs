@@ -3,6 +3,7 @@
 //! revalidation, host policy, pixels, settle detection).
 
 pub mod apps;
+pub mod audio;
 pub mod desktop;
 pub mod elements;
 pub mod geometry;
@@ -12,6 +13,7 @@ pub mod policy;
 pub mod settle;
 pub mod store;
 
+pub use audio::{AudioDevice, MicEvent, MicSink, MicStream, PlaybackQueue, SpeakerStream};
 pub use desktop::{
     Desktop, DesktopEvent, ElementOp, ErrorKind, EventSink, PlatformError, TreeLimits,
 };

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Entitlements for the Aeris Engine sidecar when scripts/build_engine.py signs it with a real
+  identity (PyInstaller then enables the hardened runtime). The frozen interpreter uses ctypes
+  and cffi callbacks, which need writable executable memory under the hardened runtime.
+  Not verified on macOS yet: check the signed entitlements with codesign and a notarised run.
+-->
+<plist version="1.0">
+<dict>
+  <key>com.apple.security.cs.allow-unsigned-executable-memory</key>
+  <true/>
+</dict>
+</plist>

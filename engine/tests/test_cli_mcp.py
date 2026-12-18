@@ -230,12 +230,10 @@ async def test_mcp_bridge_uses_the_same_rules(
     try:
         status = json.loads(await _call("aeris_status", {}))
         assert status["host_connected"] is True
+        assert "foreground" not in status  # no screen details without the capture opt-in
 
-        started = json.loads(await _call("aeris_start_task", {"text": "Haz algo simple", "mode": "background"}))
-        finished = json.loads(await _call("aeris_wait_task", {"task_id": started["task_id"], "timeout_s": 10}))
-        assert finished["state"] == "completed"
-        assert started["task_id"] in await _call("aeris_list_tasks", {"limit": 5})
-
+        with pytest.raises(Exception, match="disabled"):
+            await _call("aeris_start_task", {"text": "Haz algo simple", "mode": "background"})
         with pytest.raises(Exception, match="disabled"):
             await _call("aeris_capture_screen", {})
         with pytest.raises(Exception, match="disabled"):
@@ -246,6 +244,10 @@ async def test_mcp_bridge_uses_the_same_rules(
         await host.client.request(
             "settings.update", {"patch": {"privacy": {"mcp_allow_capture": True, "mcp_allow_actions": True}}}
         )
+        started = json.loads(await _call("aeris_start_task", {"text": "Haz algo simple", "mode": "background"}))
+        finished = json.loads(await _call("aeris_wait_task", {"task_id": started["task_id"], "timeout_s": 10}))
+        assert finished["state"] == "completed"
+        assert started["task_id"] in await _call("aeris_list_tasks", {"limit": 5})
         assert await _call("aeris_capture_screen", {"max_edge": 640}) == "image/jpeg"
         listing = await _call("aeris_list_elements", {})
         assert "e2 button 'Guardar'" in listing

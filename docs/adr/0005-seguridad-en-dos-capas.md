@@ -60,7 +60,7 @@ Estas invariantes **no dependen del motor**.
 
   | Situación | Resultado |
   |---|---|
-  | Error del motor de seguridad | La acción se bloquea (implementado) y la ejecución se suspende (requisito; hoy brecha G1 ⏳, ver `docs/PROGRESS.md`) |
+  | Error del motor de seguridad | La acción se bloquea y la tarea se suspende (`paused`) hasta que la persona la reanude; implementado y verificado (brecha G1 cerrada, E-016 en `docs/PROGRESS.md`) |
   | No se pueden instalar los ganchos de entrada | Modo Control bloqueado |
   | Integridad del proceso desconocida | Rechazo |
   | No hay UI para confirmar (`no_ui`) | Denegado |

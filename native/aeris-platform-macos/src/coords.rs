@@ -77,7 +77,11 @@ pub(crate) fn plan_capture(region: Rect, displays: &[(Rect, f64)]) -> Option<Cap
         .iter()
         .enumerate()
         .filter_map(|(i, (bounds, scale))| {
-            let scale = if scale.is_finite() && *scale > 0.0 { *scale } else { 1.0 };
+            let scale = if scale.is_finite() && *scale > 0.0 {
+                *scale
+            } else {
+                1.0
+            };
             region.intersect(bounds).map(|part| (i, part, scale))
         })
         .collect();
@@ -156,7 +160,15 @@ mod tests {
         assert_eq!(window_id(4321), "w4321");
         assert_eq!(parse_window_id("w4321"), Some(4321));
         for bad in [
-            "", "w", "w0", "w-1", "w+1", "wabc", "x12", "w12 ", "w99999999999",
+            "",
+            "w",
+            "w0",
+            "w-1",
+            "w+1",
+            "wabc",
+            "x12",
+            "w12 ",
+            "w99999999999",
         ] {
             assert_eq!(parse_window_id(bad), None, "{bad}");
         }

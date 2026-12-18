@@ -48,8 +48,8 @@ pub(crate) fn process_name(exe: Option<&str>, fallback: &str) -> String {
 
 pub(crate) fn identity(pid: u32, owner_name: Option<&str>) -> AppIdentity {
     let exe = exe_path(pid);
-    let process_start = bsd_info(pid)
-        .map(|info| format!("{}.{:06}", info.pbi_start_tvsec, info.pbi_start_tvusec));
+    let process_start =
+        bsd_info(pid).map(|info| format!("{}.{:06}", info.pbi_start_tvsec, info.pbi_start_tvusec));
     AppIdentity {
         pid,
         process_start,

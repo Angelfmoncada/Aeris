@@ -1,0 +1,163 @@
+# Aeris CI: brand audit, engine (Python), native crates (Rust) and desktop frontend.
+#
+# Public repository rules followed here:
+# - only `pull_request` (never `pull_request_target`): code from a fork runs without secrets and
+#   with a read-only token; this workflow uses no secrets at all;
+# - least privilege: the token can only read the repository contents;
+# - every action is pinned to a full commit SHA (the comment names the release it points to);
+# - checkouts do not keep credentials, and caches are saved only from `main`.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # Same tool versions as the development machines (checked on 2026-12-17).
+  UV_VERSION: "0.13.7"
+  PYTHON_VERSION: "3.12"
+  RUST_TOOLCHAIN: "1.100.1"
+  NODE_VERSION: "22.22.1"
+  PNPM_VERSION: "12.23.0"
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  PYTHONUTF8: "1"
+
+jobs:
+  brand:
+    name: Brand audit and script tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Brand audit
+        run: python scripts/brand_audit.py
+      - name: Tests of the scripts
+        run: python -m unittest discover -s scripts/tests -v
+
+  engine:
+    name: Engine (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+        working-directory: engine
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: ${{ env.PYTHON_VERSION }}
+          enable-cache: true
+          cache-dependency-glob: engine/uv.lock
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
+      - name: Install the locked environment
+        run: uv sync --extra dev --locked
+      - name: Ruff
+        run: |
+          uv run ruff check .
+          uv run ruff format --check .
+      - name: Mypy
+        run: uv run mypy src
+      - name: Pytest (without live Ollama or real-desktop tests)
+        run: uv run pytest -m "not live_ollama and not windows_e2e"
+      - name: Lint and type-check scripts/
+        if: runner.os == 'Windows'
+        run: |
+          uv run ruff check ../scripts
+          uv run ruff format --check ../scripts
+          uv run mypy --strict --python-version 3.12 ../scripts
+      - name: Engine benchmark smoke run
+        if: runner.os == 'Windows'
+        run: uv run python ../scripts/bench_engine.py --quick
+
+  rust:
+    name: Rust (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master on 2026-12-17
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Format
+        run: cargo fmt --all -- --check
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Tests (ignored end-to-end tests excluded)
+        run: cargo test --workspace --locked
+      - name: Is the Tauri shell part of the workspace?
+        run: |
+          metadata="$(cargo metadata --no-deps --format-version 1 --locked)"
+          if grep -q '"name":"aeris-desktop"' <<< "$metadata"; then
+            echo "aeris-desktop is a workspace member: the steps above compiled and tested it."
+          else
+            echo "::warning title=Tauri shell not compiled::desktop/src-tauri is not a member of the root Cargo workspace, so CI cannot compile aeris-desktop yet."
+          fi
+
+  desktop:
+    name: Desktop frontend (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: ${{ env.PNPM_VERSION }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+          cache-dependency-path: desktop/pnpm-lock.yaml
+      - name: Install (frozen lockfile)
+        run: pnpm install --frozen-lockfile
+      - name: Type-check
+        run: pnpm run typecheck
+      - name: Unit tests
+        run: pnpm run test
+      - name: Production build of the frontend
+        run: pnpm run build

@@ -39,12 +39,19 @@ function NoticeItem({ notice, onDismiss }: { notice: Notice; onDismiss: (id: str
   );
 }
 
+interface NoticeStackProps {
+  /** Laid out in the flow of a small window instead of floating over the content. */
+  compact?: boolean;
+  /** Shows only the newest notices; older ones wait their turn (their timers start when shown). */
+  limit?: number;
+}
+
 /** Transient feedback and the host's warnings (those stay until dismissed). */
-export function NoticeStack({ compact = false }: { compact?: boolean }) {
+export function NoticeStack({ compact = false, limit }: NoticeStackProps) {
   const { state, commands } = useStore();
   const items = state.notices.items;
   if (items.length === 0) return null;
-  const visible = compact ? items.slice(-2) : items;
+  const visible = limit === undefined ? items : items.slice(-limit);
   return (
     <ol className={compact ? "ae-notices ae-notices--compact" : "ae-notices"}>
       {visible.map((notice) => (

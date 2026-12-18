@@ -143,5 +143,6 @@ convenciones y honestidad. Las más importantes:
 
 ## Licencia y terceros
 
-Aeris es software propietario (`LicenseRef-Aeris-Proprietary`). Las dependencias de terceros y
-sus licencias se listan en [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
+Aeris es código abierto bajo la [licencia MIT](LICENSE), © 2026 Aeris contributors. Las
+dependencias de terceros y sus licencias se listan en
+[`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).

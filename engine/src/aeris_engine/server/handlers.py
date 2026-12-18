@@ -12,6 +12,7 @@ from pydantic import ValidationError
 
 from aeris_engine.agent.observation import Observation, observe, render_elements
 from aeris_engine.protocol.rpc import FORBIDDEN, INVALID_PARAMS, INVALID_REQUEST, UNAVAILABLE, RpcError, RpcPeer
+from aeris_engine.protocol.schema import methods
 from aeris_engine.providers.base import ProviderError
 from aeris_engine.providers.registry import VENDORS, create_provider
 from aeris_engine.safety.injection import scan
@@ -82,6 +83,10 @@ class Handlers:
         handler = self.table.get(method)
         if handler is None:
             raise RpcError(INVALID_REQUEST, f"{method} is not handled by the engine")
+        spec = methods().get(method)
+        if spec is not None and spec.roles and peer.role not in spec.roles:
+            # Also checked by the RPC layer; repeated here so no path reaches a handler without it.
+            raise RpcError(FORBIDDEN, f"{method} is not allowed for role {peer.role}")
         return await handler(peer, params)
 
     def _host(self) -> Any:
@@ -102,15 +107,23 @@ class Handlers:
             "default_mode": self.app.settings.current.agent.default_mode,
         }
         active = self.app.tasks.active
-        if active is not None:
+        external = peer.role == "control"
+        if active is not None and (not external or active.origin_role == "control"):
             out["active_task"] = active.summary()
         if connected and host is not None:
-            out["foreground"] = host.state.get("foreground")
+            if not external or self.app.settings.current.privacy.mcp_allow_capture:
+                out["foreground"] = host.state.get("foreground")
             out["control_authorized"] = bool(host.state.get("control_authorized", False))
         return out
 
     # ------------------------------------------------------------------ tasks
     async def task_start(self, peer: RpcPeer, params: dict[str, Any]) -> dict[str, Any]:
+        if peer.role == "control":
+            # A task observes the screen and, outside guide and preview, acts on it: an external
+            # client needs the same opt-ins as screen.capture and action.execute.
+            self._require_capture_allowed(peer)
+            if params["mode"] in ("background", "control"):
+                self._require_actions_allowed(peer)
         task = await self.app.tasks.start(
             params["text"],
             params["mode"],
@@ -122,29 +135,42 @@ class Handlers:
         return {"task_id": task.task_id}
 
     async def task_cancel(self, peer: RpcPeer, params: dict[str, Any]) -> dict[str, Any]:
-        ok = await self.app.tasks.cancel(params.get("task_id"), params["reason"])
+        ok = await self.app.tasks.cancel(params.get("task_id"), params["reason"], viewer=self._viewer(peer))
         return {"ok": ok}
 
     async def task_pause(self, peer: RpcPeer, params: dict[str, Any]) -> dict[str, Any]:
-        return {"ok": await self.app.tasks.pause(params["task_id"])}
+        return {"ok": await self.app.tasks.pause(params["task_id"], viewer=self._viewer(peer))}
 
     async def task_resume(self, peer: RpcPeer, params: dict[str, Any]) -> dict[str, Any]:
-        return {"ok": await self.app.tasks.resume(params["task_id"])}
+        return {"ok": await self.app.tasks.resume(params["task_id"], viewer=self._viewer(peer))}
 
     async def task_get(self, peer: RpcPeer, params: dict[str, Any]) -> dict[str, Any]:
-        return await self.app.tasks.get(params["task_id"])
+        return await self.app.tasks.get(params["task_id"], viewer=self._viewer(peer))
 
     async def task_list(self, peer: RpcPeer, params: dict[str, Any]) -> dict[str, Any]:
-        return {"items": await self.app.tasks.list(params.get("limit", 50), params.get("before_ms"))}
+        items = await self.app.tasks.list(params.get("limit", 50), params.get("before_ms"), viewer=self._viewer(peer))
+        return {"items": items}
+
+    @staticmethod
+    def _viewer(peer: RpcPeer) -> str:
+        return "host" if peer.role == "host" else "control"
 
     async def plan_approve(self, peer: RpcPeer, params: dict[str, Any]) -> dict[str, Any]:
-        task = await self.app.tasks.approve_plan(params["task_id"], params["mode"])
+        if peer.role == "control":  # host-only today; the same opt-ins apply if that ever changes
+            self._require_capture_allowed(peer)
+            if params["mode"] in ("background", "control"):
+                self._require_actions_allowed(peer)
+        task = await self.app.tasks.approve_plan(params["task_id"], params["mode"], viewer=self._viewer(peer))
         return {"task_id": task.task_id}
 
     # ------------------------------------------------------------------ screen
     def _require_capture_allowed(self, peer: RpcPeer) -> None:
         if peer.role == "control" and not self.app.settings.current.privacy.mcp_allow_capture:
             raise RpcError(FORBIDDEN, "screen access for external clients is disabled in Aeris settings")
+
+    def _require_actions_allowed(self, peer: RpcPeer) -> None:
+        if peer.role == "control" and not self.app.settings.current.privacy.mcp_allow_actions:
+            raise RpcError(FORBIDDEN, "actions from external clients are disabled in Aeris settings")
 
     async def screen_describe(self, peer: RpcPeer, params: dict[str, Any]) -> dict[str, Any]:
         self._require_capture_allowed(peer)
@@ -199,7 +225,7 @@ class Handlers:
         return snapshot
 
     async def action_execute(self, peer: RpcPeer, params: dict[str, Any]) -> dict[str, Any]:
-        if not self.app.settings.current.privacy.mcp_allow_actions:
+        if not self.app.settings.current.privacy.mcp_allow_actions:  # control-only method
             raise RpcError(FORBIDDEN, "actions from external clients are disabled in Aeris settings")
         host = self._host()
         view = self.app.control_view(peer)

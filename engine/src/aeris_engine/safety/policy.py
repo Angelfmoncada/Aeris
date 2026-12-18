@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import time
 from dataclasses import dataclass, field
 from typing import Any, Literal
@@ -10,6 +11,19 @@ from typing import Any, Literal
 from aeris_engine.agent.actions import ENGINE_ONLY_OPS
 from aeris_engine.safety import rules
 from aeris_engine.safety.rules import RiskHit, bump, max_risk
+
+
+def normalize_process(name: str) -> str:
+    """A process name as exclusion lists compare it, the same way as the host: the file name
+    only, lower case, without ".exe" (so "KeePass.exe", "keepass" and a full path all match)."""
+    base = re.split(r"[\\/]", name)[-1].strip().lower()
+    return base.removesuffix(".exe")
+
+
+def is_excluded(process: str, excluded_apps: frozenset[str]) -> bool:
+    wanted = normalize_process(process)
+    return bool(wanted) and any(normalize_process(app) == wanted for app in excluded_apps)
+
 
 log = logging.getLogger(__name__)
 
@@ -94,7 +108,7 @@ class SafetyEngine:
             return Verdict("block", "safe", "mode", "Guide mode never acts on the computer")
 
         proc = ctx.foreground_process.lower()
-        if proc and proc in ctx.excluded_apps and op not in _LAUNCH_OPS:
+        if proc and op not in _LAUNCH_OPS and is_excluded(proc, ctx.excluded_apps):
             return Verdict("block", "high", "excluded_app", f"{proc} is excluded from Aeris")
 
         target = ctx.target_element or {}

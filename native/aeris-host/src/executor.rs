@@ -15,7 +15,7 @@ use aeris_protocol::{
     MouseButton, Point, PointTarget, ScrollDirection, Target, UiElement, WindowCommand, WindowInfo,
 };
 
-use crate::perception::{self, Source};
+use crate::perception::{self, Source, visible_window};
 use crate::shared::{ActiveTask, Core, now_ms};
 
 /// Frames older than this are not trusted for point targets.
@@ -59,6 +59,8 @@ pub(crate) fn execute(core: &Core, req: &ActRequest) -> ActResult {
         }
         Err(refusal) => refusal.to_result(&req.action_id),
     };
+    let window = result.foreground.take();
+    result.foreground = core.with(|s| visible_window(s.consent.screen, &s.policy, window));
     result.exec_ms = Some((started.elapsed().as_secs_f64() * 10_000.0).round() / 10.0);
     result
 }
@@ -67,7 +69,9 @@ fn platform_refusal(e: PlatformError) -> Refusal {
     let code = e.code();
     match e.kind {
         ErrorKind::Stale | ErrorKind::NotFound => Refusal::stale(code, e.message),
-        ErrorKind::Denied | ErrorKind::PasswordField => Refusal::refused(code, e.message),
+        ErrorKind::Denied | ErrorKind::PermissionDenied | ErrorKind::PasswordField => {
+            Refusal::refused(code, e.message)
+        }
         ErrorKind::Unsupported
         | ErrorKind::Disabled
         | ErrorKind::Timeout

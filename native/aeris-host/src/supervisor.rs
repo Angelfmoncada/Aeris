@@ -92,12 +92,7 @@ async fn serve(
             Some(Inbound::Notification { method, params }) => {
                 dispatch::notification(core, &method, params).await;
             }
-            Some(Inbound::Binary(bytes)) => {
-                tracing::debug!(
-                    "ignoring {} bytes of engine media (audio playback is not available)",
-                    bytes.len()
-                );
-            }
+            Some(Inbound::Binary(bytes)) => core.speaker.frame(bytes),
             None => break Ended::Disconnected("the engine connection closed".into()),
         }
     };
@@ -114,10 +109,25 @@ async fn connect(
     token: &str,
 ) -> Result<(Arc<Peer>, WsReader), HostError> {
     let desktop = Arc::clone(&core.desktop);
-    let displays = tokio::task::spawn_blocking(move || desktop.displays().unwrap_or_default())
-        .await
-        .unwrap_or_default();
-    let (ws, hello) = link::connect(port, token, CAPABILITIES, displays).await?;
+    let (displays, microphone, speaker) = tokio::task::spawn_blocking(move || {
+        (
+            desktop.displays().unwrap_or_default(),
+            desktop.microphones().is_ok(),
+            desktop.speakers().is_ok(),
+        )
+    })
+    .await
+    .unwrap_or_default();
+    let mut capabilities = CAPABILITIES.to_vec();
+    if microphone {
+        // The adapter can record: voice.start opens the microphone and sends audio_in frames.
+        capabilities.push(capability::AUDIO_IN);
+    }
+    if speaker {
+        // The adapter can play: the engine may stream its speech as audio_out frames.
+        capabilities.push(capability::AUDIO_OUT);
+    }
+    let (ws, hello) = link::connect(port, token, &capabilities, displays).await?;
     let (peer, reader) = Peer::start(ws);
     core.set_engine(EngineState::Connected, None, Some(hello.engine_version));
     tracing::info!(session = %hello.session_id, "linked with the engine");

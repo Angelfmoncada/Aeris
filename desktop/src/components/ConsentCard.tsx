@@ -5,11 +5,22 @@ import { useStore } from "../state/AppStore";
 import { Button, IconButton } from "./Button";
 import { Icon } from "./Icon";
 
+interface ConsentCardProps {
+  kind: ConsentKind;
+  /**
+   * `main`: this window may not grant permissions (the floating assistant); the card explains
+   * that and opens the main window, where the person grants it.
+   */
+  grantIn?: "here" | "main";
+  /** Defaults to closing this window's pending consent request. */
+  onDismiss?: () => void;
+}
+
 /**
  * Asks for the one permission a request needs. Nothing is granted implicitly: the person reads
  * what the permission allows and presses the explicit button.
  */
-export function ConsentCard({ kind }: { kind: ConsentKind }) {
+export function ConsentCard({ kind, grantIn = "here", onDismiss }: ConsentCardProps) {
   const { t } = useI18n();
   const { commands } = useStore();
   const ids = useId();
@@ -33,13 +44,25 @@ export function ConsentCard({ kind }: { kind: ConsentKind }) {
           {t(screen ? "consent.screen.title" : "consent.mic.title")}
         </h3>
         <p className="ae-consent__text">{t(screen ? "consent.screen.body" : "consent.mic.body")}</p>
+        {grantIn === "main" ? <p className="ae-consent__text">{t("consent.inMain")}</p> : null}
         <div className="ae-consent__actions">
-          <Button variant="primary" size="sm" busy={busy} onClick={() => void grant()}>
-            {t(screen ? "consent.screen.grant" : "consent.mic.grant")}
-          </Button>
+          {grantIn === "main" ? (
+            <Button variant="primary" size="sm" icon="open" onClick={() => void commands.showWindow("main")}>
+              {t("assistant.openMain")}
+            </Button>
+          ) : (
+            <Button variant="primary" size="sm" busy={busy} onClick={() => void grant()}>
+              {t(screen ? "consent.screen.grant" : "consent.mic.grant")}
+            </Button>
+          )}
         </div>
       </div>
-      <IconButton icon="close" size="sm" label={t("common.cancel")} onClick={commands.dismissConsentPrompt} />
+      <IconButton
+        icon="close"
+        size="sm"
+        label={t("common.cancel")}
+        onClick={onDismiss ?? commands.dismissConsentPrompt}
+      />
     </section>
   );
 }

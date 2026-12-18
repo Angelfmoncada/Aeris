@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import logging
 import math
 from pathlib import Path
 from typing import Any
@@ -27,6 +28,7 @@ from aeris_engine.session.frames import Frame
 from aeris_engine.session.host_link import scrub_snapshot
 from aeris_engine.telemetry.metrics import Telemetry, percentile
 from aeris_engine.util.lang import detect_language, resolve_language
+from aeris_engine.util.logsetup import configure_logging
 from aeris_engine.util.redact import redact, register_secret
 from aeris_engine.util.text import clean_untrusted, fold, quote
 
@@ -173,6 +175,14 @@ def test_excluded_apps_are_normalized() -> None:
     assert "keepass.exe" in settings.privacy.excluded_apps
 
 
+def test_password_managers_are_excluded_by_default_on_every_platform() -> None:
+    apps = Settings().privacy.excluded_apps
+    for name in ("keepass.exe", "keepassxc.exe", "1password.exe", "bitwarden.exe", "lastpass.exe"):
+        assert name in apps
+    # macOS: the Passwords app and Keychain Access (process names as the adapter reports them).
+    assert "passwords" in apps and "keychain access" in apps
+
+
 def test_secrets_without_keystore(monkeypatch: pytest.MonkeyPatch) -> None:
     store = SecretStore(use_keyring=False)
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
@@ -189,6 +199,36 @@ def test_secrets_without_keystore(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 # ---------------------------------------------------------------------------- redaction & text hygiene
+def test_logging_redacts_secrets_in_the_file_and_on_stderr(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    root = logging.getLogger()
+    saved_handlers, saved_level = list(root.handlers), root.level
+    secret = "registered-logsecret-0123456789"
+    register_secret(secret)
+    try:
+        configure_logging(tmp_path, "INFO", to_stderr=True)
+        assert len(root.handlers) == 2
+        logging.getLogger("aeris_engine.test").warning("key=%s other=%s", secret, "sk-ant-api03-abcdefghijklmnop")
+        logging.getLogger("aeris_engine.test").debug("below the level")
+        for handler in root.handlers:
+            handler.flush()
+        text = (tmp_path / "engine.log").read_text(encoding="utf-8")
+        err = capsys.readouterr().err
+        for output in (text, err):
+            assert "key=" in output and "WARNING aeris_engine.test" in output
+            assert "logsecret" not in output and "abcdefghijklmnop" not in output
+            assert "below the level" not in output
+        assert logging.getLogger("httpx").level == logging.WARNING
+        configure_logging(tmp_path, "DEBUG", to_stderr=False)  # replaces, never stacks, handlers
+        assert len(root.handlers) == 1 and root.level == logging.DEBUG
+    finally:
+        for handler in list(root.handlers):
+            root.removeHandler(handler)
+            handler.close()
+        for handler in saved_handlers:
+            root.addHandler(handler)
+        root.setLevel(saved_level)
+
+
 @pytest.mark.parametrize(
     "secret",
     [

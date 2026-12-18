@@ -83,8 +83,18 @@ class VoiceSettings(_Section):
 
 
 class PrivacySettings(_Section):
+    # Password managers, kept out of capture and actions by default. The last two are macOS
+    # (the Passwords app and Keychain Access), named as the macOS adapter reports processes.
     excluded_apps: list[str] = Field(
-        default_factory=lambda: ["keepass.exe", "keepassxc.exe", "1password.exe", "bitwarden.exe", "lastpass.exe"]
+        default_factory=lambda: [
+            "keepass.exe",
+            "keepassxc.exe",
+            "1password.exe",
+            "bitwarden.exe",
+            "lastpass.exe",
+            "passwords",
+            "keychain access",
+        ]
     )
     store_history: bool = True
     history_days: int = Field(30, ge=0, le=3650)

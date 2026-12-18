@@ -130,3 +130,25 @@ svg {
     scroll-behavior: auto !important;
   }
 }
+
+/* Outside Aeris Desktop (plain browser): one calm explanation, no simulated data. */
+.ae-outside {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: var(--space-4);
+  height: 100%;
+  padding: var(--space-7);
+  background: var(--bg);
+  color: var(--text);
+  text-align: center;
+}
+
+.ae-outside__title {
+  font: 600 var(--text-2xl) / var(--leading-tight) var(--font-display);
+}
+
+.ae-outside__body {
+  max-width: 46ch;
+  color: var(--text-2);
+}

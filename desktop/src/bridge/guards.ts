@@ -52,6 +52,21 @@ function str(value: unknown, max: number): string | undefined {
   return typeof value === "string" ? value.slice(0, max) : undefined;
 }
 
+// Control characters and bidi overrides/isolates removed from text shown in the human gates.
+// eslint-disable-next-line no-control-regex
+const GATE_UNSAFE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/g;
+const GATE_BREAKS = /[\t\n\r\u2028\u2029]+/g;
+
+/**
+ * Text for a confirmation or Control dialog. It comes from the engine (model output, screen
+ * text), so it may try to fake extra lines or reorder words: control and bidi characters are
+ * removed and line breaks become spaces before clipping.
+ */
+export function gateText(value: unknown, max: number): string | undefined {
+  if (typeof value !== "string") return undefined;
+  return value.replace(GATE_UNSAFE, "").replace(GATE_BREAKS, " ").slice(0, max);
+}
+
 function finite(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) ? value : undefined;
 }
@@ -237,8 +252,8 @@ export function parseUiConfirmParams(value: unknown): UiConfirmParams | null {
   if (!isRecord(value)) return null;
   const confirm_id = str(value.confirm_id, 64);
   const task_id = str(value.task_id, 64);
-  const title = str(value.title, 120);
-  const summary = str(value.summary, 1000);
+  const title = gateText(value.title, 120);
+  const summary = gateText(value.summary, 1000);
   const risk = oneOf(value.risk, RISK_LEVELS);
   const timeout_s = int(value.timeout_s, 1);
   if (!confirm_id || task_id === undefined || title === undefined || summary === undefined) return null;
@@ -265,14 +280,14 @@ export function parseConfirmRequest(value: unknown): ConfirmRequest | null {
 export function parseUiRequestControlParams(value: unknown): UiRequestControlParams | null {
   if (!isRecord(value)) return null;
   const task_id = str(value.task_id, 64);
-  const reason = str(value.reason, 500);
+  const reason = gateText(value.reason, 500);
   if (task_id === undefined || reason === undefined) return null;
   const out: UiRequestControlParams = { task_id, reason };
   if (Array.isArray(value.apps)) {
     out.apps = value.apps
       .filter((app): app is string => typeof app === "string" && app.trim() !== "")
       .slice(0, 16)
-      .map((app) => app.slice(0, 260));
+      .map((app) => gateText(app, 260) ?? "");
   }
   return out;
 }
