@@ -23,6 +23,7 @@ import {
 import { useDocumentLanguage, useTheme } from "../lib/hooks";
 import type { Action } from "./actions";
 import { createCommands, initialUi, type AppCommands, type ConsentKind, type UiState } from "./commands";
+import { restoreActions } from "./dialogs";
 import { appReducer, engineConnected, initialState, notificationToAction, type AppState } from "./root";
 
 export interface Store {
@@ -71,6 +72,7 @@ export function AppStoreProvider({ bridge, children }: ProviderProps) {
   useTheme(state.desktop.config?.theme ?? "system");
   useDocumentLanguage(language);
   useShellEvents(bridge, dispatch, commands);
+  useHumanGates(bridge, dispatch, commands);
 
   const connected = engineConnected(state);
   useEffect(() => {
@@ -109,11 +111,6 @@ function useShellEvents(bridge: Bridge, dispatch: Dispatch<Action>, commands: Ap
             commands.micStreamEnded(notification.params.stream_id);
           }
         }),
-        bridge.onConfirm((request) => dispatch({ type: "confirm/add", params: request.params, at: Date.now() })),
-        bridge.onControl((request) =>
-          dispatch({ type: "control/add", requestId: request.request_id, params: request.params, at: Date.now() }),
-        ),
-        bridge.onResolved((resolution) => dispatch({ type: "dialog/resolved", kind: resolution.kind, id: resolution.id })),
         bridge.onHostStatus((status) => {
           hostEventSeen = true;
           dispatch({ type: "host/status", status });
@@ -139,6 +136,44 @@ function useShellEvents(bridge: Bridge, dispatch: Dispatch<Action>, commands: Ap
       (error: unknown) => commands.reportError(error),
     );
     return dispose;
+  }, [bridge, dispatch, commands]);
+}
+
+/**
+ * Confirmations and Control requests: the live events, plus the ones the shell still holds when
+ * this window starts (e.g. after a reload). Both go through the same actions, so a gate already
+ * on screen is not shown twice, and one removed meanwhile (answered, closed or dropped with its
+ * task) does not come back. Nothing here answers a gate: only a person does, in its dialog.
+ */
+function useHumanGates(bridge: Bridge, dispatch: Dispatch<Action>, commands: AppCommands) {
+  useEffect(() => {
+    let disposed = false;
+    const subscriptions = [
+      bridge.onConfirm((request) => dispatch({ type: "confirm/add", params: request.params, at: Date.now() })),
+      bridge.onControl((request) =>
+        dispatch({ type: "control/add", requestId: request.request_id, params: request.params, at: Date.now() }),
+      ),
+      bridge.onResolved((resolution) => dispatch({ type: "dialog/resolved", kind: resolution.kind, id: resolution.id })),
+    ];
+    const dispose = collectUnlisteners(subscriptions, (error) => commands.reportError(error));
+
+    // Asked once the live events are wired, so no gate falls between the two.
+    Promise.allSettled(subscriptions)
+      .then(() => (disposed ? [] : bridge.pendingQuestions()))
+      .then(
+        (questions) => {
+          if (disposed) return;
+          for (const action of restoreActions(questions, Date.now())) dispatch(action);
+        },
+        (error: unknown) => {
+          if (!disposed) commands.reportError(error);
+        },
+      );
+
+    return () => {
+      disposed = true;
+      dispose();
+    };
   }, [bridge, dispatch, commands]);
 }
 

@@ -46,7 +46,15 @@ export type Action =
   | { type: "request/started"; id: string; taskId: string }
   | { type: "request/failed"; id: string; message: string }
   | { type: "describe/result"; text: string; at: number }
-  | { type: "confirm/add"; params: UiConfirmParams; at: number }
+  | {
+      type: "confirm/add";
+      params: UiConfirmParams;
+      at: number;
+      /** Restored gate: when the host gives up, from the shell's `remaining_ms`. */
+      deadline?: number;
+      /** Restored gate without `remaining_ms`: the time left may be shorter than shown. */
+      timeUncertain?: boolean;
+    }
   | { type: "control/add"; requestId: string; params: UiRequestControlParams; at: number }
   | { type: "dialog/resolved"; kind: "confirm" | "control"; id: string }
   | { type: "notice/add"; notice: Notice }

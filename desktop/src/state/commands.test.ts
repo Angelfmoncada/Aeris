@@ -1,21 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Bridge } from "../bridge/client";
-import { DEFAULT_HOTKEYS, type AgentStatus, type DesktopConfig, type HostStatus } from "../bridge/types";
+import type { AgentStatus, DesktopConfig, HostStatus, SetDesktopConfigResult } from "../bridge/types";
 import { createTranslator } from "../i18n";
 import { es } from "../i18n/es";
-import { confirmParams, hostStatus } from "../testing/fixtures";
+import { confirmParams, desktopConfig, hostStatus } from "../testing/fixtures";
 import type { Action } from "./actions";
 import { createCommands, initialUi, type UiState } from "./commands";
 import { appReducer, initialState, type AppState } from "./root";
 
-const CONFIG: DesktopConfig = {
-  theme: "system",
-  language: "es",
-  onboarding_done: true,
-  default_mode: "background",
-  hotkeys: { ...DEFAULT_HOTKEYS },
-  capture_target: { kind: "auto" },
-};
+const CONFIG: DesktopConfig = desktopConfig();
 
 type EngineHandler = (method: string, params: unknown) => Promise<unknown>;
 
@@ -36,6 +29,11 @@ function bridgeWith(overrides: Partial<Bridge>, engine?: EngineHandler): Bridge 
     setConsent: unexpected("setConsent"),
     getDesktopConfig: unexpected("getDesktopConfig"),
     setDesktopConfig: unexpected("setDesktopConfig"),
+    audioDevices: unexpected("audioDevices"),
+    osPermissions: unexpected("osPermissions"),
+    requestOsPermission: unexpected("requestOsPermission"),
+    openOsPrivacySettings: unexpected("openOsPrivacySettings"),
+    pendingQuestions: unexpected("pendingQuestions"),
     appInfo: unexpected("appInfo"),
     showWindow: unexpected("showWindow"),
     hideWindow: unexpected("hideWindow"),
@@ -219,6 +217,16 @@ describe("other commands", () => {
     expect(h.state.notices.items[1]?.detail).toBeUndefined();
   });
 
+  it("names a lost microphone and an unavailable speaker in plain words", () => {
+    const h = harness();
+    h.commands.warn("microphone_lost", "USB microphone unplugged");
+    h.commands.warn("speaker_unavailable", "no output device");
+    expect(h.state.notices.items).toMatchObject([
+      { level: "warning", sticky: true, code: "microphone_lost", key: "warning.microphone_lost", detail: "USB microphone unplugged" },
+      { level: "warning", sticky: true, code: "speaker_unavailable", key: "warning.speaker_unavailable", detail: "no output device" },
+    ]);
+  });
+
   it("grants one consent and keeps the other as it was", async () => {
     const granted = hostStatus({ consent: { screen: false, microphone: true } });
     const setConsent = vi.fn(async () => granted);
@@ -250,5 +258,63 @@ describe("other commands", () => {
     await Promise.all([first, second]);
     expect(restartEngine).toHaveBeenCalledTimes(1);
     expect(h.ui.restarting).toBe(false);
+  });
+});
+
+describe("audio device choice", () => {
+  it("stores the configuration the shell saved", async () => {
+    const setDesktopConfig = vi.fn(async () => ({ config: desktopConfig({ microphone: "m2" }), hotkey_failures: [] }));
+    const h = harness({ bridge: { setDesktopConfig } });
+    await expect(h.commands.chooseAudioDevice("microphone", "m2")).resolves.toEqual({ status: "saved" });
+    expect(setDesktopConfig).toHaveBeenCalledWith({ microphone: "m2" });
+    expect(h.state.desktop.config?.microphone).toBe("m2");
+    expect(h.noticeKeys()).toEqual([]);
+  });
+
+  it("reports a device the host no longer lists as gone, without a notice", async () => {
+    const setDesktopConfig = vi.fn(() => Promise.reject({ code: "invalid_params", message: "unknown speaker" }));
+    const h = harness({ bridge: { setDesktopConfig } });
+    await expect(h.commands.chooseAudioDevice("speaker", "s9")).resolves.toEqual({ status: "gone" });
+    expect(setDesktopConfig).toHaveBeenCalledWith({ speaker: "s9" });
+    expect(h.state.desktop.config?.speaker).toBeNull();
+    expect(h.noticeKeys()).toEqual([]);
+  });
+
+  it("treats a refused system default as a plain failure", async () => {
+    const error = { code: "invalid_params", message: "bad patch" };
+    const setDesktopConfig = vi.fn(() => Promise.reject(error));
+    const h = harness({ bridge: { setDesktopConfig } });
+    await expect(h.commands.chooseAudioDevice("microphone", null)).resolves.toEqual({ status: "failed", error });
+    expect(setDesktopConfig).toHaveBeenCalledWith({ microphone: null });
+  });
+
+  it("writes the configuration one call at a time, so the newest answer lands last", async () => {
+    let answerFirst: (result: SetDesktopConfigResult) => void = () => undefined;
+    const first = new Promise<SetDesktopConfigResult>((resolve) => {
+      answerFirst = resolve;
+    });
+    const answers: (() => Promise<SetDesktopConfigResult>)[] = [
+      () => first,
+      () => Promise.reject({ code: "internal", message: "disk full" }),
+      () => Promise.resolve({ config: desktopConfig({ microphone: "m1", speaker: "s2" }), hotkey_failures: [] }),
+    ];
+    const setDesktopConfig = vi.fn(() => {
+      const answer = answers.shift();
+      return answer ? answer() : Promise.reject(new Error("one call too many"));
+    });
+    const h = harness({ bridge: { setDesktopConfig } });
+    const microphone = h.commands.chooseAudioDevice("microphone", "m1");
+    const theme = h.commands.updateDesktopConfig({ theme: "dark" });
+    const speaker = h.commands.chooseAudioDevice("speaker", "s2");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    // The later calls wait for the first answer.
+    expect(setDesktopConfig).toHaveBeenCalledTimes(1);
+    answerFirst({ config: desktopConfig({ microphone: "m1" }), hotkey_failures: [] });
+    await expect(microphone).resolves.toEqual({ status: "saved" });
+    // A failed write does not stop the ones after it.
+    await expect(theme).resolves.toBeNull();
+    await expect(speaker).resolves.toEqual({ status: "saved" });
+    expect(setDesktopConfig.mock.calls).toEqual([[{ microphone: "m1" }], [{ theme: "dark" }], [{ speaker: "s2" }]]);
+    expect(h.state.desktop.config).toMatchObject({ microphone: "m1", speaker: "s2" });
   });
 });

@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
+import type { PendingQuestion } from "../bridge/types";
 import { confirmParams, hostStatus, step, task } from "../testing/fixtures";
 import type { Action, Notice } from "./actions";
 import { conversationReducer, initialConversation, MAX_ENTRIES, mergeSayText, type ConversationState } from "./conversation";
-import { dialogsReducer, initialDialogs } from "./dialogs";
+import { dialogsReducer, gateKey, initialDialogs, MAX_RESOLVED_GATES, restoreActions } from "./dialogs";
 import { initialNotices, MAX_NOTICES, noticesReducer } from "./notices";
 import { appReducer, engineConnected, initialState, notificationToAction } from "./root";
 import {
@@ -245,6 +246,88 @@ describe("dialogs reducer", () => {
     const finished = dialogsReducer(state, { type: "task/updated", task: task({ task_id: "t1", state: "cancelled" }) });
     expect(finished.confirms.map((c) => c.params.confirm_id)).toEqual(["c2"]);
     expect(finished.controls).toHaveLength(0);
+  });
+
+  it("restores the gates the shell still holds, oldest first, once each", () => {
+    const control = { task_id: "t1", reason: "Escribir en Notas" };
+    const questions: PendingQuestion[] = [
+      { kind: "confirm", params: confirmParams({ confirm_id: "c1" }), remaining_ms: 4_000 },
+      { kind: "control", request_id: "q1", params: control },
+      { kind: "confirm", params: confirmParams({ confirm_id: "c2" }) },
+      { kind: "confirm", params: confirmParams({ confirm_id: "c3" }), remaining_ms: 1_000 },
+    ];
+    const actions = restoreActions(questions, 100);
+    expect(actions).toEqual([
+      { type: "confirm/add", params: confirmParams({ confirm_id: "c1" }), at: 97, deadline: 4_100 },
+      { type: "control/add", requestId: "q1", params: control, at: 98 },
+      { type: "confirm/add", params: confirmParams({ confirm_id: "c2" }), at: 99, timeUncertain: true },
+      { type: "confirm/add", params: confirmParams({ confirm_id: "c3" }), at: 100, deadline: 1_100 },
+    ]);
+    // c1 is already on screen from the live event: it keeps its place and time. c3 was resolved
+    // while the list was on its way: it does not come back.
+    const live = run(dialogsReducer, initialDialogs, [
+      { type: "confirm/add", params: confirmParams({ confirm_id: "c1" }), at: 5 },
+      { type: "dialog/resolved", kind: "confirm", id: "c3" },
+    ]);
+    const state = run(dialogsReducer, live, actions);
+    expect(state.confirms.map((c) => [c.params.confirm_id, c.receivedAt])).toEqual([
+      ["c1", 5],
+      ["c2", 99],
+    ]);
+    expect(state.confirms[0]?.deadline).toBeUndefined();
+    expect(state.confirms[1]).toMatchObject({ timeUncertain: true });
+    expect(state.controls.map((c) => c.requestId)).toEqual(["q1"]);
+  });
+
+  it("never counts down past the timeout of the confirmation", () => {
+    const question: PendingQuestion = {
+      kind: "confirm",
+      params: confirmParams({ confirm_id: "c1", timeout_s: 30 }),
+      remaining_ms: 600_000,
+    };
+    expect(restoreActions([question], 1_000)).toEqual([
+      { type: "confirm/add", params: confirmParams({ confirm_id: "c1", timeout_s: 30 }), at: 1_000, deadline: 31_000 },
+    ]);
+  });
+
+  it("never shows again a gate removed in any way", () => {
+    const gates: Action[] = [
+      { type: "confirm/add", params: confirmParams({ confirm_id: "c1", task_id: "t1" }), at: 1 },
+      { type: "confirm/add", params: confirmParams({ confirm_id: "c2", task_id: "t2" }), at: 2 },
+      { type: "control/add", requestId: "q1", params: { task_id: "t2", reason: "r" }, at: 3 },
+      { type: "control/add", requestId: "q2", params: { task_id: "t3", reason: "r" }, at: 4 },
+    ];
+    const removed = run(dialogsReducer, initialDialogs, [
+      ...gates,
+      // Answered here or in another window, or closed after its time ran out.
+      { type: "dialog/resolved", kind: "confirm", id: "c1" },
+      { type: "dialog/resolved", kind: "control", id: "q2" },
+      // Dropped with its task.
+      { type: "task/updated", task: task({ task_id: "t2", state: "failed" }) },
+    ]);
+    expect(removed.confirms).toEqual([]);
+    expect(removed.controls).toEqual([]);
+    expect(removed.resolved).toEqual([
+      gateKey("confirm", "c1"),
+      gateKey("control", "q2"),
+      gateKey("confirm", "c2"),
+      gateKey("control", "q1"),
+    ]);
+    expect(run(dialogsReducer, removed, gates)).toBe(removed);
+  });
+
+  it("remembers a bounded number of removed gates", () => {
+    const resolutions: Action[] = Array.from({ length: MAX_RESOLVED_GATES + 5 }, (_, index) => ({
+      type: "dialog/resolved",
+      kind: "confirm",
+      id: `c${index}`,
+    }));
+    const state = run(dialogsReducer, initialDialogs, resolutions);
+    expect(state.resolved).toHaveLength(MAX_RESOLVED_GATES);
+    expect(state.resolved[0]).toBe(gateKey("confirm", "c5"));
+    // The oldest ones are forgotten: an id that old can be shown again.
+    const again = dialogsReducer(state, { type: "confirm/add", params: confirmParams({ confirm_id: "c0" }), at: 1 });
+    expect(again.confirms).toHaveLength(1);
   });
 });
 

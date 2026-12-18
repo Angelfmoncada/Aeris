@@ -1,43 +1,22 @@
-//! The link to `aeris-host`: starting it (Windows; the macOS adapter is wired separately),
-//! registering the shortcuts, keeping Aeris windows out of screen captures, and shutting the
-//! host (and with it the engine) down.
+//! The link to `aeris-host`: starting it with this system's desktop adapter (Windows and macOS;
+//! other systems report that they are not supported yet), handing it the saved microphone and
+//! speaker, registering the shortcuts, keeping Aeris windows out of screen captures, and shutting
+//! the host (and with it the engine) down.
 
 use std::sync::Arc;
 use std::time::Duration;
 
-use aeris_host::HotkeyFailure;
-use tauri::{AppHandle, Manager};
+use tauri::AppHandle;
 
 use crate::state::Shell;
-use crate::warnings::Warning;
 
-pub use platform::{exclude_windows, start};
+pub use platform::{exclude_windows, prepare, start};
 
 /// Starts the host in the background; its state then arrives through `host_status`.
 pub fn launch(app: &AppHandle, shell: &Arc<Shell>) {
     let app = app.clone();
     let shell = Arc::clone(shell);
     tauri::async_runtime::spawn(async move { start(&app, &shell).await });
-}
-
-#[cfg_attr(not(windows), allow(dead_code))]
-pub fn hotkey_warning(failure: &HotkeyFailure) -> Warning {
-    Warning::new(
-        "hotkey_unavailable",
-        format!(
-            "The {} shortcut ({}) could not be registered: {}",
-            failure.action.name(),
-            failure.combo,
-            failure.message
-        ),
-    )
-}
-
-/// Every Aeris window, on top of the content protection set when each window was created.
-#[cfg_attr(not(windows), allow(dead_code))]
-pub fn exclude_all(app: &AppHandle, shell: &Arc<Shell>) {
-    let labels: Vec<String> = app.webview_windows().into_keys().collect();
-    exclude_windows(app, shell, labels);
 }
 
 /// Stops the host and the engine. Calls still running get a moment to finish first.
@@ -62,15 +41,17 @@ pub async fn shutdown(shell: &Shell) {
     drop(host);
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 mod platform {
     use std::path::Path;
     use std::sync::Arc;
 
-    use aeris_host::{EngineState, HostConfig, HostHandle, HotkeyMap, UiBridge};
+    use aeris_host::{EngineState, HostConfig, HostHandle, HotkeyFailure, HotkeyMap, UiBridge};
     use tauri::{AppHandle, Manager};
 
-    use super::hotkey_warning;
+    pub use adapter::prepare;
+
+    use crate::audio;
     use crate::bridge::ShellUi;
     use crate::engine::{self, Resolution};
     use crate::state::Shell;
@@ -121,20 +102,24 @@ mod platform {
             shell.events.clone(),
             Arc::clone(&shell.pending),
         ));
-        let host = match aeris_host::start(host_config, ui) {
-            Ok(handle) => shell.host.install(handle),
-            Err(error) => {
-                tracing::error!("the Aeris host did not start: {error}");
+        let host = match adapter::start_host(app, host_config, ui) {
+            Ok(handle) => {
+                // Before the handle is shared: the first recording already uses the saved devices.
+                audio::apply(&handle, None, &config);
+                shell.host.install(handle)
+            }
+            Err(reason) => {
+                tracing::error!("the Aeris host did not start: {reason}");
                 shell.set_offline(
                     EngineState::Failed,
-                    &format!("the native host did not start: {error}"),
+                    &format!("the native host did not start: {reason}"),
                 );
                 return;
             }
         };
         tracing::info!("the Aeris host is running");
         register_hotkeys(shell, &host, config.hotkeys).await;
-        super::exclude_all(app, shell);
+        exclude_all(app, shell);
     }
 
     async fn register_hotkeys(shell: &Shell, host: &Arc<HostHandle>, hotkeys: HotkeyMap) {
@@ -147,6 +132,24 @@ mod platform {
             }
             Err(error) => tracing::warn!("could not register the shortcuts: {error}"),
         }
+    }
+
+    fn hotkey_warning(failure: &HotkeyFailure) -> Warning {
+        Warning::new(
+            "hotkey_unavailable",
+            format!(
+                "The {} shortcut ({}) could not be registered: {}",
+                failure.action.name(),
+                failure.combo,
+                failure.message
+            ),
+        )
+    }
+
+    /// Every Aeris window, on top of the content protection set when each window was created.
+    fn exclude_all(app: &AppHandle, shell: &Arc<Shell>) {
+        let labels: Vec<String> = app.webview_windows().into_keys().collect();
+        exclude_windows(app, shell, labels);
     }
 
     /// Excludes windows from capture through the host, on the thread that owns them. Any
@@ -165,9 +168,8 @@ mod platform {
                 let Some(window) = worker_app.get_webview_window(&label) else {
                     continue;
                 };
-                let excluded = window.hwnd().map_err(|e| e.to_string()).and_then(|hwnd| {
-                    host.exclude_from_capture(hwnd.0 as isize)
-                        .map_err(|e| e.to_string())
+                let excluded = adapter::native_window(&window).and_then(|native| {
+                    host.exclude_from_capture(native).map_err(|e| e.to_string())
                 });
                 match excluded {
                     Ok(()) => tracing::debug!("{label} is excluded from screen capture"),
@@ -186,22 +188,98 @@ mod platform {
             format!("The {label} window could not be excluded from screen capture: {reason}"),
         )
     }
+
+    #[cfg(windows)]
+    mod adapter {
+        use std::sync::Arc;
+
+        use aeris_host::{HostConfig, HostHandle, UiBridge};
+        use tauri::{App, AppHandle, WebviewWindow};
+
+        /// Nothing to prepare: the host creates the Windows adapter itself at each start.
+        pub fn prepare(_app: &App) {}
+
+        pub fn start_host(
+            _app: &AppHandle,
+            config: HostConfig,
+            ui: Arc<dyn UiBridge>,
+        ) -> Result<HostHandle, String> {
+            aeris_host::start(config, ui).map_err(|error| error.to_string())
+        }
+
+        /// The window's `HWND`.
+        pub fn native_window(window: &WebviewWindow) -> Result<isize, String> {
+            window
+                .hwnd()
+                .map(|hwnd| hwnd.0 as isize)
+                .map_err(|error| error.to_string())
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    mod adapter {
+        use std::sync::Arc;
+
+        use aeris_host::{Desktop, HostConfig, HostHandle, UiBridge};
+        use aeris_platform_macos::MacDesktop;
+        use tauri::{App, AppHandle, Manager, WebviewWindow};
+
+        /// The macOS adapter, shared by every host start. It is created once per process and on
+        /// the main thread: its AppKit and Carbon work runs on the main run loop.
+        struct MacAdapter(Result<Arc<MacDesktop>, String>);
+
+        /// Creates the adapter. Called once, from the app's setup, which Tauri runs on the main
+        /// thread once the event loop is up. A failure is reported when the host starts.
+        pub fn prepare(app: &App) {
+            let adapter = MacDesktop::new().map(Arc::new).map_err(|error| {
+                tracing::error!("the macOS adapter did not start: {}", error.message);
+                format!("the macOS adapter did not start: {}", error.message)
+            });
+            app.manage(MacAdapter(adapter));
+        }
+
+        pub fn start_host(
+            app: &AppHandle,
+            config: HostConfig,
+            ui: Arc<dyn UiBridge>,
+        ) -> Result<HostHandle, String> {
+            let Some(adapter) = app.try_state::<MacAdapter>() else {
+                return Err("the macOS adapter was not prepared".into());
+            };
+            let desktop: Arc<dyn Desktop> = adapter.0.clone()?;
+            aeris_host::start_with_desktop(config, ui, desktop).map_err(|error| error.to_string())
+        }
+
+        /// The window's `NSWindow` pointer. The host only compares it with Aeris's own windows;
+        /// it never dereferences it.
+        pub fn native_window(window: &WebviewWindow) -> Result<isize, String> {
+            window
+                .ns_window()
+                .map(|ns_window| ns_window as isize)
+                .map_err(|error| error.to_string())
+        }
+    }
 }
 
-#[cfg(not(windows))]
+/// No desktop adapter exists for this system: the host does not start, and the UI shows why in
+/// place of an engine state.
+#[cfg(not(any(windows, target_os = "macos")))]
 mod platform {
     use std::sync::Arc;
 
     use aeris_host::EngineState;
-    use tauri::AppHandle;
+    use tauri::{App, AppHandle};
 
     use crate::state::Shell;
 
-    const NOT_AVAILABLE: &str = "the native host is not available on this platform yet";
+    const UNSUPPORTED: &str = "this operating system is not supported yet: Aeris can see and use \
+                               the desktop only on Windows and macOS";
+
+    pub fn prepare(_app: &App) {}
 
     pub async fn start(_app: &AppHandle, shell: &Arc<Shell>) {
-        tracing::warn!("{NOT_AVAILABLE}");
-        shell.set_offline(EngineState::Stopped, NOT_AVAILABLE);
+        tracing::warn!("{UNSUPPORTED}");
+        shell.set_offline(EngineState::Stopped, UNSUPPORTED);
     }
 
     pub fn exclude_windows(_app: &AppHandle, _shell: &Arc<Shell>, _labels: Vec<String>) {}

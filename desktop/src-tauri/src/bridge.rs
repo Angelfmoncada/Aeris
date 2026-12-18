@@ -81,10 +81,7 @@ impl UiBridge for ShellUi {
     }
 
     fn confirm(&self, params: UiConfirmParams) -> UiFuture<UiConfirmResult> {
-        let Ok(ticket) = self
-            .pending
-            .add_confirm(&params.confirm_id, &params.task_id)
-        else {
+        let Ok(ticket) = self.pending.add_confirm(&params) else {
             // Never shown: replacing the question on screen would let a click on its text
             // approve this one instead.
             tracing::warn!("refused a confirmation that reuses the id of a pending one");
@@ -112,7 +109,7 @@ impl UiBridge for ShellUi {
     }
 
     fn request_control(&self, params: UiRequestControlParams) -> UiFuture<UiRequestControlResult> {
-        let ticket = self.pending.add_control(&params.task_id);
+        let ticket = self.pending.add_control(&params);
         let request_id = ticket.id.clone();
         let waiter = self.waiter(ticket);
         send(&self.events, UiEvent::Control { request_id, params });
@@ -168,7 +165,10 @@ mod tests {
     use aeris_protocol::RiskLevel;
 
     use super::*;
-    use crate::pending::{AnswerError, Outcome};
+    use crate::pending::{AnswerError, Outcome, PendingQuestion, Viewer};
+
+    /// The window the person answers in.
+    const FROM: Option<Viewer> = Some(Viewer::Assistant);
 
     fn shell() -> (
         ShellUi,
@@ -202,9 +202,11 @@ mod tests {
         let (ui, pending, mut events) = shell();
         let question = ui.confirm(confirm_params("c1"));
         assert!(matches!(events.recv().await, Some(UiEvent::Confirm(p)) if p.confirm_id == "c1"));
+        // The UI worker emits the event and marks the question shown.
+        pending.mark_shown(PendingKind::Confirm, "c1");
         let armed = std::time::Instant::now() + crate::pending::ARMING_DELAY;
         let resolved = pending
-            .answer(PendingKind::Confirm, "c1", true, armed)
+            .answer(PendingKind::Confirm, "c1", true, FROM, armed)
             .unwrap();
         assert_eq!(resolved.outcome, Outcome::Approved);
         assert_eq!(
@@ -238,6 +240,7 @@ mod tests {
                 PendingKind::Confirm,
                 "c1",
                 true,
+                FROM,
                 std::time::Instant::now() + crate::pending::ARMING_DELAY
             ),
             Err(AnswerError::Unknown),
@@ -286,9 +289,10 @@ mod tests {
             events.try_recv().is_err(),
             "the second question is not shown"
         );
+        pending.mark_shown(PendingKind::Confirm, "c1");
         let armed = std::time::Instant::now() + crate::pending::ARMING_DELAY;
         pending
-            .answer(PendingKind::Confirm, "c1", true, armed)
+            .answer(PendingKind::Confirm, "c1", true, FROM, armed)
             .unwrap();
         assert_eq!(
             first.await,
@@ -317,10 +321,53 @@ mod tests {
                 PendingKind::Control,
                 &request_id,
                 false,
+                None,
                 std::time::Instant::now(),
             )
             .unwrap();
         assert_eq!(question.await, UiRequestControlResult { granted: false });
+    }
+
+    #[tokio::test]
+    async fn a_reloaded_page_gets_the_questions_as_they_were_sent() {
+        let (ui, pending, mut events) = shell();
+        let _confirm = ui.confirm(confirm_params("c1"));
+        let _control = ui.request_control(UiRequestControlParams {
+            task_id: "t1".into(),
+            reason: "type in the form".into(),
+            apps: vec!["notepad.exe".into()],
+        });
+        let Some(UiEvent::Confirm(sent_confirm)) = events.recv().await else {
+            panic!("expected a confirmation");
+        };
+        let Some(UiEvent::Control {
+            request_id,
+            params: sent_control,
+        }) = events.recv().await
+        else {
+            panic!("expected a control request");
+        };
+        let waiting = pending.reshow(Viewer::Main, std::time::Instant::now());
+        assert_eq!(
+            waiting
+                .iter()
+                .map(|waiting| waiting.question.clone())
+                .collect::<Vec<_>>(),
+            vec![
+                PendingQuestion::Confirm {
+                    params: *sent_confirm
+                },
+                PendingQuestion::Control {
+                    request_id,
+                    params: sent_control
+                }
+            ]
+        );
+        assert!(
+            waiting[0].remaining_ms.is_some_and(|ms| ms <= 30_000),
+            "the confirmation's 30 s, counted from when the shell received it"
+        );
+        assert_eq!(waiting[1].remaining_ms, None, "Control has no deadline");
     }
 
     #[tokio::test]

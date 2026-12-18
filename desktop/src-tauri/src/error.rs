@@ -81,6 +81,10 @@ impl BridgeError {
         Self::new(BridgeErrorCode::NotFound, message)
     }
 
+    pub fn timeout(message: impl Into<String>) -> Self {
+        Self::new(BridgeErrorCode::Timeout, message)
+    }
+
     pub fn invalid_params(message: impl Into<String>) -> Self {
         Self::new(BridgeErrorCode::InvalidParams, message)
     }

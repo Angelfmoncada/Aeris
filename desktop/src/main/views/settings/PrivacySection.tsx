@@ -7,6 +7,7 @@ import { useStore } from "../../../state/AppStore";
 import { EngineGate, SaveBar, useDraft, useEngineSettings } from "./EngineSettings";
 import { anyOutOfRange, DraftNumber, Group } from "./fields";
 import { normalizeApps, RANGES } from "./model";
+import { OsPermissionsBlock } from "./OsPermissions";
 
 const SECTIONS: readonly SettingsSection[] = ["privacy"];
 
@@ -153,6 +154,7 @@ export function PrivacySection() {
       <Group title={t("privacy.group.permissions")}>
         <ConsentToggles />
       </Group>
+      <OsPermissionsBlock />
       <EngineGate>{(doc) => <PrivacyForm doc={doc} />}</EngineGate>
     </>
   );

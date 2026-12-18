@@ -10,6 +10,7 @@ use tauri::{App, Manager};
 use tokio::sync::mpsc;
 
 use crate::app_windows::{self, AssistantTracker};
+use crate::audio::DeviceLists;
 use crate::bridge::{self, UiEvent, UiSender};
 use crate::error::BridgeError;
 use crate::i18n;
@@ -66,6 +67,8 @@ pub struct Shell {
     pub config: ConfigStore,
     pub consent: ConsentStore,
     pub host: HostSlot,
+    /// Microphone and speaker listings: one of each kind at a time.
+    pub devices: DeviceLists,
     pub pending: Arc<PendingRequests>,
     pub events: UiSender,
     pub tasks: Mutex<TaskTracker>,
@@ -91,6 +94,7 @@ impl Shell {
             config,
             consent,
             host: HostSlot::default(),
+            devices: DeviceLists::default(),
             pending: Arc::new(PendingRequests::default()),
             events,
             tasks: Mutex::default(),
@@ -220,6 +224,8 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn Error>> {
     let tray = tray::create(&handle, i18n::current(config.language))?;
     *lock(&shell.tray) = Some(tray);
 
+    // Setup runs on the main thread, where the macOS adapter must be created.
+    host_link::prepare(app);
     host_link::launch(&handle, &shell);
     Ok(())
 }

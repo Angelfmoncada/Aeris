@@ -331,6 +331,41 @@ mod tests {
     }
 
     #[test]
+    fn an_old_settings_file_loads_without_resetting() {
+        let dir = TempDir::new();
+        fs::create_dir_all(&dir.0).unwrap();
+        let old = br#"{
+  "theme": "dark",
+  "language": "auto",
+  "onboarding_done": true,
+  "default_mode": "guide",
+  "hotkeys": {"emergency_stop": "ctrl+alt+end", "pause": "ctrl+alt+p",
+              "push_to_talk": "ctrl+alt+v", "toggle_assistant": "ctrl+alt+space"},
+  "capture_target": {"kind": "auto"}
+}
+"#;
+        fs::write(dir.0.join("desktop-config.json"), old).unwrap();
+        let loaded = load_config(&dir.file("desktop-config.json"));
+        assert!(loaded.problem.is_none(), "{:?}", loaded.problem);
+        assert_eq!(loaded.value.microphone, None);
+        assert_eq!(loaded.value.speaker, None);
+        assert_eq!(loaded.value.theme, Theme::Dark);
+        assert!(loaded.value.onboarding_done);
+        assert!(
+            !dir.0.join("desktop-config.json.invalid").exists(),
+            "the old file is not set aside"
+        );
+
+        let store = ConfigStore::new(dir.file("desktop-config.json"), loaded.value);
+        store
+            .update(|current| crate::config::apply_patch(current, &json!({"microphone": "mic-1"})))
+            .unwrap();
+        let saved = dir.file("desktop-config.json").read().unwrap().unwrap();
+        assert_eq!(saved["microphone"], json!("mic-1"));
+        assert_eq!(saved["speaker"], Value::Null, "saved as null, not left out");
+    }
+
+    #[test]
     fn config_updates_persist_and_report_both_values() {
         let dir = TempDir::new();
         let file = dir.file("desktop-config.json");

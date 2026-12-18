@@ -563,9 +563,26 @@ export interface DesktopConfig {
   hotkeys: HotkeyMap;
   assistant_position?: { x: number; y: number };
   capture_target: CaptureTarget;
+  /** The chosen microphone (see `SavedDevice`). */
+  microphone: SavedDevice;
+  /** The chosen speaker (see `SavedDevice`). */
+  speaker: SavedDevice;
 }
 
-export type DesktopConfigPatch = Partial<DesktopConfig>;
+/**
+ * Stands for a saved microphone or speaker that the shell sent in a form this window cannot
+ * read. It is never sent back: the picker says so until the person chooses again.
+ */
+export const UNREADABLE_DEVICE = Object.freeze({ unreadable: true } as const);
+
+/** Opaque host id of the chosen device; null = the system default. */
+export type SavedDevice = string | null | typeof UNREADABLE_DEVICE;
+
+/** What the UI may send: a device is an id or null, never the unreadable marker. */
+export type DesktopConfigPatch = Partial<Omit<DesktopConfig, "microphone" | "speaker">> & {
+  microphone?: string | null;
+  speaker?: string | null;
+};
 
 export interface SetDesktopConfigResult {
   config: DesktopConfig;
@@ -577,6 +594,37 @@ export interface AppInfo {
   platform: Platform;
   arch: string;
 }
+
+/** A microphone or speaker the host can use (docs/ui-bridge.md §3.2). The id is opaque. */
+export interface AudioDevice {
+  id: string;
+  name: string;
+  default: boolean;
+}
+
+/** Why a device list is missing. */
+export type AudioListReason = "unsupported" | "host_stopped" | "timeout";
+export const AUDIO_LIST_REASONS: readonly AudioListReason[] = ["unsupported", "host_stopped", "timeout"];
+
+/** A null list comes with its reason; the reason is null when the list is there. */
+export interface AudioDevices {
+  microphones: AudioDevice[] | null;
+  speakers: AudioDevice[] | null;
+  microphones_reason: AudioListReason | null;
+  speakers_reason: AudioListReason | null;
+}
+
+export type AudioDeviceKind = "microphone" | "speaker";
+
+/** macOS privacy permissions (docs/ui-bridge.md §3.1). */
+export type OsPermissionKind = "screen_recording" | "accessibility" | "input_monitoring";
+export const OS_PERMISSION_KINDS: readonly OsPermissionKind[] = [
+  "screen_recording",
+  "accessibility",
+  "input_monitoring",
+];
+
+export type OsPermissions = Record<OsPermissionKind, boolean>;
 
 export type WindowLabel = "main" | "assistant";
 
@@ -643,6 +691,19 @@ export interface ControlRequest {
   request_id: string;
   params: UiRequestControlParams;
 }
+
+/** Time left before the host gives up on a question, when the shell knows it. */
+interface QuestionTiming {
+  remaining_ms?: number;
+}
+
+/**
+ * A human gate the shell still holds (`pending_questions`, oldest first): the payload of the live
+ * `aeris://confirm` / `aeris://control` event, tagged with its `kind`.
+ */
+export type PendingQuestion =
+  | ({ kind: "confirm" } & ConfirmRequest & QuestionTiming)
+  | ({ kind: "control" } & ControlRequest & QuestionTiming);
 
 export interface Resolution {
   kind: "confirm" | "control";

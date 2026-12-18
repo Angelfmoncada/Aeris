@@ -1,6 +1,6 @@
 # Progreso de Aeris
 
-**Última actualización:** 2026-12-18 (UTC), coordinador. Evidencias E-001 a E-038.
+**Última actualización:** 2026-12-18 (UTC), coordinador. Evidencias E-001 a E-043 (E-039 y E-040, reservadas por la sesión principal).
 
 Este es el seguimiento **real** del proyecto. El alcance de cada fase está en
 [`docs/roadmap.md`](roadmap.md) y el estado por plataforma, en
@@ -114,6 +114,9 @@ Este es el seguimiento **real** del proyecto. El alcance de cada fase está en
 | E-036 | 2026-12-17 23:50 | M1 | Revisión de código (solo lectura) del audio del host y de los cambios del motor; después `cargo test -p aeris-host`, `cargo clippy -p aeris-host --all-targets -- -D warnings`, `cargo test -p aeris-host --test engine_e2e -- --ignored` y en el motor `pytest`, `ruff check .`, `ruff format --check .`, `mypy src` | Corregido lo que encontró la revisión: los ids de voz se olvidan al reconectar (un motor reiniciado vuelve a usar `tts1` y antes quedaba mudo); una parada durante la apertura lenta del dispositivo no deja sonar nada; la cola hacia el reproductor tiene límite; el dispositivo se cierra 200 ms después de la última muestra o tras 10 s sin audio; una respuesta terminada no se repite; la parada corta la voz antes de liberar teclas. `aeris-host`: 13 unitarias, 9 de `host_link` (2 nuevas: `a_stop_while_the_speaker_opens_plays_nothing`, `a_restarted_engine_can_reuse_its_stream_ids`) y el E2E con el motor real **pasan**; clippy limpio. Motor **286 passed**. Las pruebas nuevas se escribieron después del arreglo: no se ejecutaron contra el código anterior | Sesión de voz |
 | E-037 | 2026-12-17, antes de las 23:55 | M1 | `cargo clippy --locked -p aeris-platform-windows --all-targets -- -D warnings`; `cargo test --locked -p aeris-platform-windows`; en el escritorio real, `cargo test --locked -p aeris-platform-windows --lib -- --ignored --test-threads=1 --nocapture --skip bench capture` y `cargo test --locked -p aeris-platform-windows --test capture_backends -- --ignored --test-threads=1`; `cargo fmt -p aeris-platform-windows -- --check`; `cargo test --locked -p aeris-host`; `python scripts/brand_audit.py` | Clippy y formato limpios; 38 pasan y 15 ignoradas. En el escritorio, **14 de 14** y **5 de 5** pasan. Desktop Duplication y GDI coinciden en el 100 % de la pantalla principal. Capturas tomadas justo después de un repintado que no lo muestran: 19 de 40 con Desktop Duplication sin `DwmFlush`, 0 de 40 con GDI y **0 de 40 después de dos `DwmFlush`** (con uno solo fallaban 25 de 40). Ventana excluida: 0,000 del patrón con Desktop Duplication y PrintWindow, WGC no entrega fotograma y `capture_window` devuelve `Denied`. Contenido protegido (`WDA_MONITOR`): negro (1,000). Ventana con marco: WGC, PrintWindow y la ruta pública devuelven el marco visible de DWM (distinto de `GetWindowRect`) y coinciden en el 97,96 % de los píxeles. Ventana minimizada: `Unsupported`. Borde de captura: 0,0000 de píxeles cambiados 250 ms después. `aeris-host`: 13 unitarias, 1 de arranque y 9 de `host_link` pasan. `brand audit: OK (376 text files scanned)`. Las pruebas nuevas se escribieron junto con los arreglos; solo la de fotogramas viejos muestra el comportamiento anterior (variante sin `DwmFlush`). Con el equipo cargado, en 2 de unas 20 ejecuciones una captura de ventana con WGC tardó más de 3 s: la sirvió PrintWindow y la ruta por hardware descansó 30 s; causa sin encontrar | Agente de captura (G2) |
 | E-038 | 2026-12-17 23:52 | M1 (CPU al 97 % antes y al 76 % después, por otras sesiones; 2,8 GB libres de 32 GB) | `cargo test --locked --release -p aeris-platform-windows --lib -- --ignored --test-threads=1 --nocapture bench_capture_backends` | p50/p95 en ms. Pantalla de 1920×1080: GDI 23,37/26,21; `Desktop::capture` 9,11/10,22; Desktop Duplication sin `DwmFlush` 4,43/5,98. Región de 64×64: GDI 4,52/5,84; `Desktop::capture` 4,76/7,13; sin `DwmFlush` 0,60/1,52. Un `DwmFlush`: 1,97/3,48. Ventana de 64×64: WGC 103,63/138,66; PrintWindow 4,76/7,88; `Desktop::capture_window` 142,17/428,60. Duplicación y dispositivo nuevos: 241–285 de p50. Tabla completa en [benchmarks](benchmarks.md#4-captura-de-pantalla-en-windows-g2) | Agente de captura (G2) |
+| E-041 | 2026-12-18 07:30–07:35 | M1 | Integración de la ronda 2 de la shell y la UI, verificada en un worktree aislado (`HEAD` 33c9f03 más los 50 archivos de la ronda) con `target-wave2`: `pnpm -C desktop typecheck`, `test` y `build`; `cargo fmt --all -- --check`; `cargo clippy --locked --workspace --all-targets -- -D warnings`; `cargo test --locked --workspace`; `python scripts/brand_audit.py`. Después se copiaron al árbol real, comprobando antes que cada archivo seguía igual que en la base de la ronda | typecheck exit 0; vitest 13 archivos, **205 passed**; build correcto. fmt exit 0; clippy exit 0 **sin avisos** (desaparece `unused workspace dependency`). aeris-desktop **112 passed**; aeris-host 13 + 9 (`host_link`) + 1 (`engine_e2e`, 1 ignorada); aeris-platform 42; aeris-platform-macos 40; aeris-platform-windows 38 (22 ignoradas); aeris-protocol 9 + 5 de contrato; aeris-testbed 9 ignoradas. Marca OK. Copia: 50 archivos idénticos (`cmp`) | Coordinador |
+| E-042 | 2026-12-18 00:15–00:21 | GitHub Actions (`windows-latest`, `macos-latest`, `ubuntu-latest`) | Workflow `CI` (ejecución 50190603802) disparado por el push de 33c9f03 a `main`; resultados leídos con `gh run view` | Windows: Rust ✅ (00:15–00:21), motor ✅, frontend ✅. macOS: motor ✅, frontend ✅, **Rust falla** (00:15–00:17; causa sin investigar). Marca y pruebas de scripts (Ubuntu) ✅ | Coordinador |
+| E-043 | 2026-12-18 07:42–07:44 | M1 | `cargo test --locked -p aeris-testbed -- --ignored --test-threads=1`, en el worktree de E-041 (el código nativo es el de 33c9f03). La persona aceptó no tocar el equipo durante la prueba | **9 passed** en 11,26 s. Incluye `real_input_clicks_types_scrolls_and_drags` (clic, Unicode, teclas, rueda, arrastre, `release_all`) e `input_monitor_arms_and_ignores_aeris_input`, que en E-006 fallaron porque se usaba el equipo | Coordinador |
 
 ## Seguimiento por fase
 
@@ -132,7 +135,7 @@ Este es el seguimiento **real** del proyecto. El alcance de cada fase está en
 | F2.2 | Vectores HMAC compartidos | Las mismas pruebas de cliente y de motor en Python y Rust | ✅ | E-001, E-004 |
 | F2.3 | `aeris-protocol` (tipos, auth, `methods.rs`) | `cargo test` + clippy limpio | ✅ | E-004, E-005 |
 | F2.4 | Traits neutrales de plataforma (`aeris-platform/src/desktop.rs`) | Compilan y los usa el adaptador Windows | ✅ | E-004 |
-| F2.5 | Contrato UI ↔ shell ↔ host (`docs/ui-bridge.md`) | Documento publicado; lista `UI_FORWARDABLE` en `methods.rs` | ✅ documento · ⏳ implementación (Fase 8) | — |
+| F2.5 | Contrato UI ↔ shell ↔ host (`docs/ui-bridge.md`) | Documento publicado; lista `UI_FORWARDABLE` en `methods.rs` | ✅ documento · ✅ implementado en la shell y la UI, con pruebas en Windows · 🟡 la parte de macOS sin compilar en un Mac | E-041 |
 | F2.6 | ADR 0001–0010, arquitectura, protocolo, seguridad, matriz, hoja de ruta, progreso | Derivados del código, con referencias a archivos; auditoría de marca OK | ✅ | E-014 |
 | F2.7 | Entorno fuera de OneDrive (`scripts/dev-env.ps1`, `dev-env.sh`) | Variables y *junction* correctas | ✅ | E-001, E-004, E-017 |
 
@@ -180,8 +183,8 @@ Este es el seguimiento **real** del proyecto. El alcance de cada fase está en
 | F5.6 | `open_app` por comando y por nombre del menú Inicio | E2E + unit | ✅ | E-006, E-007 |
 | F5.7 | `open_url` (`http`, `https`, `mailto`) | E2E | 🟡 | — |
 | F5.8 | Hotkeys globales: registro, disparo, conflicto | E2E | ✅ | E-006 |
-| F5.9 | Entrada real con `SendInput`: clic, Unicode, teclas, rueda, arrastre, `release_all` | E2E con el escritorio inactivo | 🟡 repetir | E-006 (falló por uso del equipo) |
-| F5.10 | Monitor de entrada: ganchos LL que ignoran el input propio | E2E con el escritorio inactivo | 🟡 repetir · lógica ✅ | E-006, E-007 |
+| F5.9 | Entrada real con `SendInput`: clic, Unicode, teclas, rueda, arrastre, `release_all` | E2E con el escritorio inactivo | ✅ con el escritorio inactivo | E-006 (falló por uso del equipo), E-043 |
+| F5.10 | Monitor de entrada: ganchos LL que ignoran el input propio | E2E con el escritorio inactivo | ✅ | E-006, E-007, E-043 |
 | F5.11 | Toma de control física y Esc×2 físico | Sesión manual registrada | 🟡 · ⛔ B4 | — |
 | F5.12 | Integridad del proceso (UIPI) | Unit con consultas reales | ✅ | E-007 |
 | F5.13 | `aeris-host`: sidecar (token por stdin, `AERIS_READY`, reinicio con backoff; `src/sidecar.rs`) | Pruebas del host con el motor real | ⏳ en curso | — |
@@ -223,8 +226,8 @@ Trabajo en curso de otros agentes. No se adelantan resultados.
 
 | Id | Tarea | Criterio de aceptación | Estado | Evidencia |
 |---|---|---|---|---|
-| F8.1 | Frontend React/TS (`main`, `assistant`, `overlay`) | `pnpm typecheck` y `pnpm test` | ✅ typecheck, 125 pruebas y build · 🟡 sin probar dentro de la app real (ventanas transparentes, arrastre, overlay con varios DPI) | E-025 |
-| F8.2 | Shell Tauri (`desktop/src-tauri`) según `docs/ui-bridge.md` | `cargo build` + la app arranca | ✅ compila, 69 pruebas, arranca y enlaza con el motor · 🟡 sin probar con interacción (diálogos, tray, push-to-talk, salida ordenada, bundle release) | E-026 |
+| F8.1 | Frontend React/TS (`main`, `assistant`, `overlay`) | `pnpm typecheck` y `pnpm test` | ✅ typecheck, 205 pruebas y build · 🟡 sin probar dentro de la app real (ventanas transparentes, arrastre, overlay con varios DPI) | E-025, E-041 |
+| F8.2 | Shell Tauri (`desktop/src-tauri`) según `docs/ui-bridge.md` | `cargo build` + la app arranca | ✅ compila, 112 pruebas, arranca y enlaza con el motor · 🟡 sin probar con interacción (diálogos, tray, push-to-talk, salida ordenada, bundle release) | E-026, E-041 |
 | F8.3 | API del host para el shell (`aeris-host/src/api.rs`, `core.rs`, `UiBridge`) | Contrato de `docs/ui-bridge.md` | ⏳ | — |
 | F8.4 | Ventanas webview excluidas de la captura | E2E o prueba manual con captura | ✅ afinidad `WDA_EXCLUDEFROMCAPTURE` (0x11) comprobada en `main`, `assistant` y `overlay-0` · 🟡 sin captura de prueba sobre la webview | E-026 |
 | F8.5 | Confirmación y concesión de Control por una persona en la UI real; parada de emergencia | Prueba manual registrada | ⏳ | — |
@@ -237,8 +240,8 @@ Trabajo en curso de otros agentes. No se adelantan resultados.
 | F9.1 | `aeris-platform-macos` con `objc2` | Crate en el workspace | 🟡 en `members`; `MacDesktop` implementa los 29 métodos de `Desktop` (ScreenCaptureKit, AX, CGEvent, event tap de solo escucha, Carbon para atajos, AVSpeechSynthesizer). Compila, pero no se ha ejecutado | E-024 |
 | F9.2 | Compilación cruzada (`aarch64-apple-darwin`, `x86_64-apple-darwin`) | Sin errores ni avisos | ✅ `check` y `clippy -D warnings` limpios en ambos destinos (el enlazado real será en el job macOS del CI) | E-024 |
 | F9.3 | Verificación funcional en un Mac | Captura, AX, acciones, toma de control, exclusión, voz | ⛔ B1 | — |
-| F9.4 | Shell de escritorio con `MacDesktop` (`start_with_desktop`) | `aeris-desktop` compila para macOS con el adaptador | ⏳ cuando termine el agente de la shell | — |
-| F9.5 | Permisos de macOS en la UI (`docs/ui-bridge.md` §3.1) e `Info.plist`/entitlements (micrófono) | Bienvenida y Ajustes muestran y piden los tres permisos | ⏳ contrato escrito; falta implementarlo | — |
+| F9.4 | Shell de escritorio con `MacDesktop` (`start_with_desktop`) | `aeris-desktop` compila para macOS con el adaptador | 🟡 implementado: el shell arranca el host con `MacDesktop` (`start_with_desktop`) y lleva `Entitlements.plist` · sin compilar para macOS: la compilación cruzada se para en `objc2-exception-helper`, que necesita el `cc` de Apple (B1) | E-041 |
+| F9.5 | Permisos de macOS en la UI (`docs/ui-bridge.md` §3.1) e `Info.plist`/entitlements (micrófono) | Bienvenida y Ajustes muestran y piden los tres permisos | 🟡 implementado en la shell (`privacy.rs`) y la UI (bienvenida y Ajustes), con pruebas en Windows · sin compilar ni probar en un Mac (B1) | E-041 |
 
 ### Fase 10 — MCP y funcionalidades avanzadas
 
@@ -256,7 +259,7 @@ Trabajo en curso de otros agentes. No se adelantan resultados.
 | F11.2 | Estabilizar `test_orchestrator.py` bajo carga | La suite pasa con la CPU ocupada (por ejemplo, con una compilación en paralelo) | 🟡 corregido: `wait_task` (`tests/conftest.py`) espera el último `agent.status` de la tarea en cada host (`FakeHost.saw_end_of`); la sesión del núcleo la vio pasar con Cargo compilando en paralelo; falta repetirla con la CPU al máximo | E-008 |
 | F11.3 | Cobertura de piezas críticas | `util/logsetup.py` (instala el filtro de redacción) > 0 %; `util/redact.py` ≥ 80 % | ✅ `logsetup.py` 100 %, `redact.py` 88 % (total 85 %) | E-001, E-022 |
 | F11.4 | Marcadores `live_ollama` y `windows_e2e` | Usados por pruebas reales o eliminados de `engine/pyproject.toml` | ✅ usados por `engine/tests/test_live.py`; deseleccionados por defecto (`addopts`), se corren con `-m windows_e2e` o `-m live_ollama` (Ollama: omitida, sin servidor local) | E-021 |
-| F11.5 | Dependencias del workspace sin usar | Sin avisos de Cargo | ⏳ | E-004 |
+| F11.5 | Dependencias del workspace sin usar | Sin avisos de Cargo | ✅ clippy del workspace sin avisos: `aeris-desktop` ya usa `aeris-platform-macos` | E-004, E-041 |
 
 ### Fase 12 — Instaladores y preparación para producción
 
@@ -264,7 +267,7 @@ Trabajo en curso de otros agentes. No se adelantan resultados.
 |---|---|---|---|---|
 | F12.1 | Build del motor con PyInstaller onefile | El ejecutable pasa `aeris-engine version` | ✅ (y pasa el E2E del host) | E-017, E-018, E-019 |
 | F12.2 | `externalBin` solo en `desktop/src-tauri/tauri.release.conf.json` | `cargo build --workspace` funciona sin el binario y la release lo incluye | ⏳ | — |
-| F12.3 | CI: Rust, Python, frontend y `brand_audit.py` | Workflows en verde | 🟡 `ci.yml` y `release.yml` escritos y validados en local; sin ejecutar en GitHub | E-020 |
+| F12.3 | CI: Rust, Python, frontend y `brand_audit.py` | Workflows en verde | ✅ en GitHub Actions: Windows en verde (Rust, motor y frontend), la marca también, y el motor y el frontend en macOS · ⏳ Rust en macOS falla, sin investigar | E-020, E-042 |
 | F12.4 | Instaladores MSI/NSIS (Windows) y DMG (macOS) | Instala y arranca en una máquina limpia | ⏳ · ⛔ DMG (B1) | — |
 | F12.5 | Firma de código | Instalador firmado | ⛔ B2 | — |
 | F12.6 | `THIRD_PARTY_NOTICES.md` | Dependencias directas de Rust, Python y frontend con licencia y versión | ✅ Rust (465 crates del `Cargo.lock`, con Tauri y objc2) y frontend (dependencias de ejecución) · 🟡 Python (extras sin verificar localmente) · ⏳ textos completos dentro de los instaladores | E-027 |

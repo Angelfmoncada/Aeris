@@ -955,6 +955,77 @@
   color: var(--text-2);
 }
 
+.ae-audio__actions,
+.ae-osperms__tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+/* macOS permissions: one list, rows split by hairlines (no cards inside cards). */
+.ae-osperms__list {
+  display: grid;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+
+.ae-osperm {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-2) var(--space-3);
+  align-items: start;
+  padding: var(--space-3) var(--space-4);
+  border-top: 1px solid var(--line);
+}
+
+.ae-osperm:first-child {
+  border-top: 0;
+}
+
+.ae-osperm__text {
+  display: grid;
+  gap: 2px;
+}
+
+.ae-osperm__name {
+  font-weight: 600;
+}
+
+.ae-osperm__why,
+.ae-osperm__note {
+  max-width: 64ch;
+  font-size: var(--text-sm);
+  color: var(--text-3);
+}
+
+.ae-osperm__actions,
+.ae-osperm__status,
+.ae-osperm__note {
+  grid-column: 1 / -1;
+}
+
+.ae-osperm__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+/* Live region of the notes after a request: always in the row, taking no room while empty. */
+.ae-osperm__status {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.ae-osperm__status:empty {
+  margin-top: calc(-1 * var(--space-2));
+}
+
+.ae-osperm__note.ae-field__error {
+  color: var(--danger-text);
+}
+
 .ae-callout {
   display: grid;
   grid-template-columns: 20px minmax(0, 1fr);

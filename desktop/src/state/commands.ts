@@ -2,6 +2,7 @@ import type { Bridge } from "../bridge/client";
 import { parseBridgeError, RPC_CODES } from "../bridge/errors";
 import { parseTaskList, parseTaskSummary } from "../bridge/guards";
 import type {
+  AudioDeviceKind,
   DesktopConfigPatch,
   Mode,
   SetDesktopConfigResult,
@@ -20,6 +21,8 @@ import { engineConnected, type AppState } from "./root";
 export type ConsentKind = "screen" | "microphone";
 /** `blocked`: a consent is missing; the request was not sent and the text should be kept. */
 export type StartOutcome = "started" | "blocked" | "failed";
+/** `gone`: the host no longer lists that device, so the list on screen is out of date. */
+export type DeviceChoice = { status: "saved" } | { status: "gone" } | { status: "failed"; error: unknown };
 
 /** Window-local state that is not derived from the shell or the engine. */
 export interface UiState {
@@ -67,6 +70,8 @@ export interface AppCommands {
   dismissConsentPrompt(): void;
   updateDesktopConfig(patch: DesktopConfigPatch): Promise<SetDesktopConfigResult | null>;
   refreshDesktopConfig(): Promise<void>;
+  /** Saves the microphone or speaker (null = the system default); the caller shows the outcome. */
+  chooseAudioDevice(kind: AudioDeviceKind, id: string | null): Promise<DeviceChoice>;
   restartEngine(): Promise<void>;
   toggleMic(): Promise<void>;
   /** The voice stream ended on its own (final transcript, host released the microphone). */
@@ -94,8 +99,18 @@ export function createCommands(deps: CommandDeps): AppCommands {
   let micPending = false;
   let describing = false;
   let restarting = false;
+  // Reads and writes of the desktop configuration run one at a time, in the order they were
+  // asked: each answer carries the whole configuration, so an older one must never land after a
+  // newer one.
+  let configCalls: Promise<unknown> = Promise.resolve();
 
   const patchUi = (patch: Partial<UiState>) => setUi((ui) => ({ ...ui, ...patch }));
+
+  function inConfigOrder<T>(call: () => Promise<T>): Promise<T> {
+    const next = configCalls.then(call);
+    configCalls = next.catch(() => undefined);
+    return next;
+  }
 
   function pushNotice(notice: NoticeInput): void {
     dispatch({ type: "notice/add", notice: { ...notice, id: makeId("n"), at: now() } });
@@ -318,7 +333,7 @@ export function createCommands(deps: CommandDeps): AppCommands {
 
     async updateDesktopConfig(patch) {
       try {
-        const result = await bridge.setDesktopConfig(patch);
+        const result = await inConfigOrder(() => bridge.setDesktopConfig(patch));
         dispatch({ type: "desktop/config", config: result.config });
         if (patch.hotkeys !== undefined) {
           dispatch({ type: "desktop/hotkeyFailures", failures: result.hotkey_failures });
@@ -332,9 +347,23 @@ export function createCommands(deps: CommandDeps): AppCommands {
 
     async refreshDesktopConfig() {
       try {
-        dispatch({ type: "desktop/config", config: await bridge.getDesktopConfig() });
+        dispatch({ type: "desktop/config", config: await inConfigOrder(() => bridge.getDesktopConfig()) });
       } catch (error: unknown) {
         reportError(error);
+      }
+    },
+
+    async chooseAudioDevice(kind, id) {
+      const patch: DesktopConfigPatch = kind === "microphone" ? { microphone: id } : { speaker: id };
+      try {
+        const result = await inConfigOrder(() => bridge.setDesktopConfig(patch));
+        dispatch({ type: "desktop/config", config: result.config });
+        return { status: "saved" };
+      } catch (error: unknown) {
+        // The shell refuses an id that is not in the host's current list (the system default
+        // is always accepted, so a refusal of null is a plain failure).
+        if (id !== null && parseBridgeError(error).code === "invalid_params") return { status: "gone" };
+        return { status: "failed", error };
       }
     },
 
@@ -427,6 +456,8 @@ const WARNING_KEYS: ReadonlySet<string> = new Set<MessageKey>([
   "warning.capture_exclusion_failed",
   "warning.input_monitor_failed",
   "warning.hotkey_failed",
+  "warning.microphone_lost",
+  "warning.speaker_unavailable",
 ]);
 
 function isWarningKey(key: string): key is MessageKey {

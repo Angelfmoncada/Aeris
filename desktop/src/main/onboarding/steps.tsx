@@ -12,6 +12,7 @@ import { useHotkeySaver } from "../views/settings/DesktopSections";
 import { useEngineSettings } from "../views/settings/EngineSettings";
 import { KeyForm, useSecretStatus } from "../views/settings/KeysSection";
 import { isVendor, joinSpec, LOCAL_VENDORS, splitSpec, VENDOR_SECRET, VENDORS, type Vendor } from "../views/settings/model";
+import { OsPermissionsBlock } from "../views/settings/OsPermissions";
 import { ConsentToggles } from "../views/settings/PrivacySection";
 import { STT_PROVIDERS } from "../views/settings/VoiceSection";
 
@@ -35,6 +36,7 @@ export function PrivacyStep() {
         <span>{t("onb.privacy.indicators")}</span>
       </p>
       <p className="ae-field__hint">{t("privacy.excluded.hint")}</p>
+      <OsPermissionsBlock headingLevel={2} />
     </>
   );
 }

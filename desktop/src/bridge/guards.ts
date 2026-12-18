@@ -5,6 +5,7 @@
  */
 import {
   AGENT_STATES,
+  AUDIO_LIST_REASONS,
   ENGINE_STATES,
   HOTKEY_ACTIONS,
   MODES,
@@ -14,9 +15,13 @@ import {
   TASK_STATES,
   TASK_STEP_STATUSES,
   UI_POINT_STYLES,
+  UNREADABLE_DEVICE,
   DEFAULT_HOTKEYS,
   type AgentStatus,
   type AppInfo,
+  type AudioDevice,
+  type AudioDevices,
+  type AudioListReason,
   type CaptureTarget,
   type ConfirmRequest,
   type ControlRequest,
@@ -28,10 +33,13 @@ import {
   type HotkeyMap,
   type LastInterrupt,
   type Notification,
+  type OsPermissions,
   type OverlayCommand,
+  type PendingQuestion,
   type Point,
   type Rect,
   type Resolution,
+  type SavedDevice,
   type Say,
   type TaskStep,
   type TaskSummary,
@@ -64,7 +72,14 @@ const GATE_BREAKS = /[\t\n\r\u2028\u2029]+/g;
  */
 export function gateText(value: unknown, max: number): string | undefined {
   if (typeof value !== "string") return undefined;
-  return value.replace(GATE_UNSAFE, "").replace(GATE_BREAKS, " ").slice(0, max);
+  return clipCodePoints(value.replace(GATE_UNSAFE, "").replace(GATE_BREAKS, " "), max);
+}
+
+/** The first `max` characters (code points) of `text`: a surrogate pair is never split. */
+function clipCodePoints(text: string, max: number): string {
+  if (text.length <= max) return text;
+  // `max` code points take at most `2 * max` UTF-16 units, so the rest is never looked at.
+  return Array.from(text.slice(0, max * 2)).slice(0, max).join("");
 }
 
 function finite(value: unknown): number | undefined {
@@ -394,6 +409,138 @@ function parseCaptureTarget(value: unknown): CaptureTarget {
   return { kind: "auto" };
 }
 
+/** Longest device id the shell accepts (docs/ui-bridge.md §3.2). */
+export const MAX_DEVICE_ID = 512;
+const MAX_DEVICE_NAME = 200;
+const MAX_AUDIO_DEVICES = 64;
+
+// The shell refuses to save an id with control characters.
+// eslint-disable-next-line no-control-regex
+const ID_UNSAFE = /[\u0000-\u001F\u007F-\u009F]/;
+
+/**
+ * An opaque host id is kept whole or rejected: a clipped id would name another device. The
+ * shell's rule: 1 to 512 characters (code points), none of them a control character.
+ */
+function deviceId(value: unknown): string | null {
+  // A code point takes at most two UTF-16 units: longer strings are rejected before counting.
+  if (typeof value !== "string" || value === "" || value.length > MAX_DEVICE_ID * 2) return null;
+  return [...value].length <= MAX_DEVICE_ID && !ID_UNSAFE.test(value) ? value : null;
+}
+
+/**
+ * A saved device. Older shells send nothing (the system default). A value that is not a valid id
+ * is kept as unreadable: showing it as the system default would hide the device in use.
+ */
+function savedDevice(value: unknown): SavedDevice {
+  if (value === undefined || value === null) return null;
+  return deviceId(value) ?? UNREADABLE_DEVICE;
+}
+
+export function parseAudioDevice(value: unknown): AudioDevice | null {
+  if (!isRecord(value)) return null;
+  const id = deviceId(value.id);
+  // Names come from the hardware (a Bluetooth device names itself), so they get the same
+  // cleaning as the text of the human gates.
+  const name = gateText(value.name, MAX_DEVICE_NAME)?.trim();
+  if (id === null || name === undefined) return null;
+  return { id, name, default: value.default === true };
+}
+
+/**
+ * Anything but an array is "no list". Invalid and repeated entries are dropped before the limit,
+ * so they never push valid devices out.
+ */
+export function parseAudioDeviceList(value: unknown): AudioDevice[] | null {
+  if (!Array.isArray(value)) return null;
+  const out: AudioDevice[] = [];
+  const seen = new Set<string>();
+  let defaultSeen = false;
+  for (const item of value) {
+    if (out.length >= MAX_AUDIO_DEVICES) break;
+    const device = parseAudioDevice(item);
+    if (!device || seen.has(device.id)) continue;
+    seen.add(device.id);
+    // Only one device can be the system default.
+    const isDefault: boolean = device.default && !defaultSeen;
+    defaultSeen ||= isDefault;
+    out.push({ ...device, default: isDefault });
+  }
+  return out;
+}
+
+/** Why a list is missing. Older shells send no reason; an unknown one counts as "unsupported". */
+function listReason(list: AudioDevice[] | null, reason: unknown): AudioListReason | null {
+  if (list !== null) return null;
+  return oneOf(reason, AUDIO_LIST_REASONS) ?? "unsupported";
+}
+
+export function parseAudioDevices(value: unknown): AudioDevices | null {
+  if (!isRecord(value)) return null;
+  const microphones = parseAudioDeviceList(value.microphones);
+  const speakers = parseAudioDeviceList(value.speakers);
+  return {
+    microphones,
+    speakers,
+    microphones_reason: listReason(microphones, value.microphones_reason),
+    speakers_reason: listReason(speakers, value.speakers_reason),
+  };
+}
+
+/** All three permissions must be reported; a partial answer is not trusted. */
+export function parseOsPermissions(value: unknown): OsPermissions | null {
+  if (!isRecord(value)) return null;
+  const { screen_recording, accessibility, input_monitoring } = value;
+  if (
+    typeof screen_recording !== "boolean" ||
+    typeof accessibility !== "boolean" ||
+    typeof input_monitoring !== "boolean"
+  ) {
+    return null;
+  }
+  return { screen_recording, accessibility, input_monitoring };
+}
+
+export const MAX_PENDING_QUESTIONS = 50;
+/** No confirmation waits longer (`timeout_s` is at most 600). */
+const MAX_REMAINING_MS = 600_000;
+
+/** `remaining_ms` when the shell sends a usable one; otherwise the time left is unknown. */
+function timing(value: Rec): { remaining_ms?: number } {
+  const ms = finite(value.remaining_ms);
+  return ms !== undefined && ms >= 0 ? { remaining_ms: Math.min(Math.floor(ms), MAX_REMAINING_MS) } : {};
+}
+
+/**
+ * One item of `pending_questions`, read with the parsers of the live events. The shell sends the
+ * event's payload tagged with `kind`; the payload nested under `params` (`{ kind, params:
+ * payload }`) is read too.
+ */
+export function parsePendingQuestion(value: unknown): PendingQuestion | null {
+  if (!isRecord(value)) return null;
+  if (value.kind === "confirm") {
+    const request = parseConfirmRequest(value) ?? parseConfirmRequest(value.params);
+    return request ? { kind: "confirm", ...request, ...timing(value) } : null;
+  }
+  if (value.kind === "control") {
+    const request = parseControlRequest(value) ?? parseControlRequest(value.params);
+    return request ? { kind: "control", ...request, ...timing(value) } : null;
+  }
+  return null;
+}
+
+/** Invalid items are dropped before the limit, so they never push valid questions out. */
+export function parsePendingQuestions(value: unknown): PendingQuestion[] | null {
+  if (!Array.isArray(value)) return null;
+  const out: PendingQuestion[] = [];
+  for (const item of value) {
+    if (out.length >= MAX_PENDING_QUESTIONS) break;
+    const question = parsePendingQuestion(item);
+    if (question) out.push(question);
+  }
+  return out;
+}
+
 export function parseDesktopConfig(value: unknown): DesktopConfig | null {
   if (!isRecord(value)) return null;
   const out: DesktopConfig = {
@@ -403,6 +550,9 @@ export function parseDesktopConfig(value: unknown): DesktopConfig | null {
     default_mode: oneOf(value.default_mode, MODES) ?? "background",
     hotkeys: parseHotkeyMap(value.hotkeys),
     capture_target: parseCaptureTarget(value.capture_target),
+    // Older shells do not send these: the system default.
+    microphone: savedDevice(value.microphone),
+    speaker: savedDevice(value.speaker),
   };
   const position = parsePoint(value.assistant_position);
   if (position) out.assistant_position = position;

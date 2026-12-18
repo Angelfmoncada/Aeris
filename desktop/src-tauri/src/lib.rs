@@ -6,10 +6,12 @@
 
 mod allowlist;
 mod app_windows;
+mod audio;
 mod bridge;
 mod commands;
 mod config;
-#[cfg_attr(not(windows), allow(dead_code))]
+// Only Windows and macOS start the host (and so the engine) for now.
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
 mod engine;
 mod error;
 mod events;
@@ -22,6 +24,7 @@ mod overlay;
 mod overlay_windows;
 mod pending;
 mod placement;
+mod privacy;
 mod ptt;
 mod state;
 mod store;
@@ -62,11 +65,16 @@ pub fn run() -> tauri::Result<()> {
             commands::engine_call,
             commands::confirm_reply,
             commands::control_reply,
+            commands::pending_questions,
             commands::emergency_stop,
             commands::host_status,
             commands::set_consent,
             commands::get_desktop_config,
             commands::set_desktop_config,
+            commands::audio_devices,
+            commands::os_permissions,
+            commands::request_os_permission,
+            commands::open_os_privacy_settings,
             commands::app_info,
             commands::show_window,
             commands::hide_window,

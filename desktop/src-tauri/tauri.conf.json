@@ -36,6 +36,9 @@
     "copyright": "Copyright (c) 2026 Aeris contributors",
     "shortDescription": "Aeris: agente de escritorio multimodal",
     "longDescription": "Aeris observa, comprende e interactúa con el escritorio por voz, texto y pantalla, siempre con tu consentimiento y bajo tu control.",
+    "macOS": {
+      "entitlements": "./Entitlements.plist"
+    },
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

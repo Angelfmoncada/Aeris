@@ -1,14 +1,17 @@
 //! Questions waiting for a person: risky-step confirmations (`ui.confirm`) and Control-mode
 //! requests (`ui.request_control`). Only an explicit answer from the UI resolves a question as
-//! the user's; questions the host ends (`ui.dismiss`) or abandons resolve as dismissed.
+//! the user's; questions the host ends (`ui.dismiss`) or abandons resolve as dismissed. A page
+//! that loads again can show the questions still waiting (`reshow`).
 
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use aeris_protocol::{UiConfirmParams, UiRequestControlParams};
 use serde::{Deserialize, Serialize};
 use tokio::sync::oneshot;
 
+use crate::events::{ASSISTANT, MAIN};
 use crate::locks::lock;
 
 /// How long a question must have been on screen before the shell accepts an approval. The UI
@@ -16,6 +19,11 @@ use crate::locks::lock;
 /// click right after the UI arms is never refused, while a script answering instantly is. A
 /// denial is accepted at once.
 pub const ARMING_DELAY: Duration = Duration::from_millis(500);
+
+/// The bounds the host puts on a confirmation's `timeout_s` before it starts waiting (aeris-host
+/// clamps it the same way), so the time left the shell reports ends when the host gives up.
+const MIN_CONFIRM_TIMEOUT_S: u32 = 1;
+const MAX_CONFIRM_TIMEOUT_S: u32 = 600;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -64,8 +72,8 @@ pub enum AnswerError {
     Unknown,
     /// The question ended before the answer arrived; it is reported as dismissed.
     Ended(Resolved),
-    /// An approval arrived before the question had been shown for [`ARMING_DELAY`]. The
-    /// question stays open.
+    /// An approval arrived before the question had been shown for [`ARMING_DELAY`] in the window
+    /// that sent it, or from a window that never showed it. The question stays open.
     TooSoon,
 }
 
@@ -83,23 +91,131 @@ pub struct Ticket {
     pub answer: oneshot::Receiver<bool>,
 }
 
+/// A window that shows the questions. Each one arms approvals on its own: what one window does
+/// (load its page again, ask for the questions) never delays an approval in the other.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Viewer {
+    Main,
+    Assistant,
+}
+
+impl Viewer {
+    /// The viewer behind a window label; `None` for windows that never show questions.
+    pub fn from_label(label: &str) -> Option<Self> {
+        match label {
+            MAIN => Some(Self::Main),
+            ASSISTANT => Some(Self::Assistant),
+            _ => None,
+        }
+    }
+}
+
+/// When each window last put a question on screen; `None` while it has not shown it.
+#[derive(Debug, Clone, Copy, Default)]
+struct ShownAt {
+    main: Option<Instant>,
+    assistant: Option<Instant>,
+}
+
+impl ShownAt {
+    fn get(self, viewer: Viewer) -> Option<Instant> {
+        match viewer {
+            Viewer::Main => self.main,
+            Viewer::Assistant => self.assistant,
+        }
+    }
+
+    fn set(&mut self, viewer: Viewer, at: Instant) {
+        match viewer {
+            Viewer::Main => self.main = Some(at),
+            Viewer::Assistant => self.assistant = Some(at),
+        }
+    }
+}
+
+/// A question still waiting for a person, tagged with its `kind`. It carries what the
+/// `aeris://confirm` / `aeris://control` event carried: `params`, and for Control the shell's
+/// `request_id` ([`WaitingQuestion`] adds the time left for `pending_questions`).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum PendingQuestion {
+    Confirm {
+        params: UiConfirmParams,
+    },
+    Control {
+        request_id: String,
+        params: UiRequestControlParams,
+    },
+}
+
+impl PendingQuestion {
+    fn task_id(&self) -> &str {
+        match self {
+            Self::Confirm { params } => &params.task_id,
+            Self::Control { params, .. } => &params.task_id,
+        }
+    }
+
+    /// How long the host waits for the answer: a confirmation's `timeout_s`, bounded as the host
+    /// bounds it. A Control request carries no deadline.
+    fn deadline(&self) -> Option<Duration> {
+        match self {
+            Self::Confirm { params } => Some(Duration::from_secs(u64::from(
+                params
+                    .timeout_s
+                    .clamp(MIN_CONFIRM_TIMEOUT_S, MAX_CONFIRM_TIMEOUT_S),
+            ))),
+            Self::Control { .. } => None,
+        }
+    }
+}
+
+/// One item of `pending_questions`: the question as its event carried it and, when it has a
+/// deadline, the time left before the host gives up on it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct WaitingQuestion {
+    #[serde(flatten)]
+    pub question: PendingQuestion,
+    /// Milliseconds left, counted from when the shell received the question (not from when a
+    /// window showed it). Absent for Control requests, which carry no deadline.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub remaining_ms: Option<u64>,
+}
+
 #[derive(Debug)]
 struct Entry {
-    task_id: String,
+    question: PendingQuestion,
     seq: u64,
     reply: oneshot::Sender<bool>,
-    /// When the question was put on screen (reset by [`PendingRequests::mark_shown`]).
-    shown_at: Instant,
+    /// When the shell received the question: its deadline counts from here.
+    received_at: Instant,
+    /// When each window put the question on screen ([`PendingRequests::mark_shown`] for both,
+    /// [`PendingRequests::reshow`] for the window that asks).
+    shown_at: ShownAt,
 }
 
 impl Entry {
-    fn new(task_id: &str, seq: u64, reply: oneshot::Sender<bool>) -> Self {
+    fn new(question: PendingQuestion, seq: u64, reply: oneshot::Sender<bool>) -> Self {
         Self {
-            task_id: task_id.to_string(),
+            question,
             seq,
             reply,
-            shown_at: Instant::now(),
+            received_at: Instant::now(),
+            shown_at: ShownAt::default(),
         }
+    }
+
+    /// Whether an approval from `from` at `now` comes after the question has been on screen
+    /// there for the arming delay. A window that never showed the question is never armed.
+    fn armed_for(&self, from: Option<Viewer>, now: Instant) -> bool {
+        from.and_then(|viewer| self.shown_at.get(viewer))
+            .is_some_and(|shown| now.saturating_duration_since(shown) >= ARMING_DELAY)
+    }
+
+    fn remaining_ms(&self, now: Instant) -> Option<u64> {
+        let deadline = self.question.deadline()?;
+        let left = deadline.saturating_sub(now.saturating_duration_since(self.received_at));
+        Some(u64::try_from(left.as_millis()).unwrap_or(u64::MAX))
     }
 }
 
@@ -132,33 +248,40 @@ pub struct PendingRequests {
 impl PendingRequests {
     /// Registers a confirmation. A `confirm_id` that is still waiting is refused: replacing it
     /// would let a click on the question on screen answer a different one.
-    pub fn add_confirm(&self, confirm_id: &str, task_id: &str) -> Result<Ticket, DuplicateId> {
+    pub fn add_confirm(&self, params: &UiConfirmParams) -> Result<Ticket, DuplicateId> {
         let mut inner = lock(&self.inner);
-        if inner.confirms.contains_key(confirm_id) {
+        if inner.confirms.contains_key(&params.confirm_id) {
             return Err(DuplicateId);
         }
         let seq = inner.next_seq();
         let (reply, answer) = oneshot::channel();
+        let question = PendingQuestion::Confirm {
+            params: params.clone(),
+        };
         inner
             .confirms
-            .insert(confirm_id.to_string(), Entry::new(task_id, seq, reply));
+            .insert(params.confirm_id.clone(), Entry::new(question, seq, reply));
         Ok(Ticket {
             kind: PendingKind::Confirm,
-            id: confirm_id.to_string(),
+            id: params.confirm_id.clone(),
             seq,
             answer,
         })
     }
 
     /// Registers a Control-mode request under a new shell-assigned id ("rc<n>").
-    pub fn add_control(&self, task_id: &str) -> Ticket {
+    pub fn add_control(&self, params: &UiRequestControlParams) -> Ticket {
         let mut inner = lock(&self.inner);
         let seq = inner.next_seq();
         let id = format!("rc{seq}");
         let (reply, answer) = oneshot::channel();
+        let question = PendingQuestion::Control {
+            request_id: id.clone(),
+            params: params.clone(),
+        };
         inner
             .controls
-            .insert(id.clone(), Entry::new(task_id, seq, reply));
+            .insert(id.clone(), Entry::new(question, seq, reply));
         Ticket {
             kind: PendingKind::Control,
             id,
@@ -167,28 +290,59 @@ impl PendingRequests {
         }
     }
 
-    /// The question is on screen now (the assistant was just revealed): the arming delay for
-    /// approvals counts from here.
+    /// The question is on screen now: its event went to both windows (and the assistant was just
+    /// revealed). The arming delay for approvals counts from here in each of them.
     pub fn mark_shown(&self, kind: PendingKind, id: &str) {
         if let Some(entry) = lock(&self.inner).entries(kind).get_mut(id) {
-            entry.shown_at = Instant::now();
+            let now = Instant::now();
+            entry.shown_at.set(Viewer::Main, now);
+            entry.shown_at.set(Viewer::Assistant, now);
         }
     }
 
-    /// The person's answer from the UI, received at `now`. An approval earlier than
-    /// [`ARMING_DELAY`] after the question was shown is refused and the question stays open.
+    /// The questions still waiting, oldest first, for the `viewer` window that puts them on
+    /// screen again (after its page loaded). Each one counts as shown anew at `now` in that window
+    /// only: an approval from there needs another full [`ARMING_DELAY`], so a reloaded page
+    /// cannot approve at once what it has just shown, and a page that asks again and again only
+    /// delays its own approvals, never the other window's. Answered, dismissed and abandoned
+    /// questions are gone already.
+    pub fn reshow(&self, viewer: Viewer, now: Instant) -> Vec<WaitingQuestion> {
+        let mut inner = lock(&self.inner);
+        let Inner {
+            confirms, controls, ..
+        } = &mut *inner;
+        let mut waiting: Vec<(u64, WaitingQuestion)> = confirms
+            .values_mut()
+            .chain(controls.values_mut())
+            .map(|entry| {
+                entry.shown_at.set(viewer, now);
+                let question = WaitingQuestion {
+                    question: entry.question.clone(),
+                    remaining_ms: entry.remaining_ms(now),
+                };
+                (entry.seq, question)
+            })
+            .collect();
+        waiting.sort_by_key(|(seq, _)| *seq);
+        waiting.into_iter().map(|(_, question)| question).collect()
+    }
+
+    /// The person's answer from the UI, sent by the `from` window and received at `now`. An
+    /// approval is refused, and the question stays open, until the question has been on screen
+    /// in that window for [`ARMING_DELAY`]; a window that never showed it cannot approve it.
     pub fn answer(
         &self,
         kind: PendingKind,
         id: &str,
         yes: bool,
+        from: Option<Viewer>,
         now: Instant,
     ) -> Result<Resolved, AnswerError> {
         let entry = {
             let mut inner = lock(&self.inner);
             let entries = inner.entries(kind);
-            let shown_at = entries.get(id).ok_or(AnswerError::Unknown)?.shown_at;
-            if yes && now.saturating_duration_since(shown_at) < ARMING_DELAY {
+            let waiting = entries.get(id).ok_or(AnswerError::Unknown)?;
+            if yes && !waiting.armed_for(from, now) {
                 return Err(AnswerError::TooSoon);
             }
             entries.remove(id).ok_or(AnswerError::Unknown)?
@@ -217,7 +371,7 @@ impl PendingRequests {
             (PendingKind::Confirm, Some(id)) => vec![id.clone()],
             _ => entries
                 .iter()
-                .filter(|(_, entry)| entry.task_id == dismissal.task_id)
+                .filter(|(_, entry)| entry.question.task_id() == dismissal.task_id)
                 .map(|(id, _)| id.clone())
                 .collect(),
         };
@@ -257,191 +411,4 @@ impl PendingRequests {
 }
 
 #[cfg(test)]
-mod tests {
-    use serde_json::json;
-
-    use super::*;
-
-    /// A moment after the arming delay, when an approval is accepted.
-    fn armed() -> Instant {
-        Instant::now() + ARMING_DELAY
-    }
-
-    #[test]
-    fn an_answer_reaches_the_waiter() {
-        let pending = PendingRequests::default();
-        let mut ticket = pending.add_confirm("c1", "t1").unwrap();
-        let resolved = pending
-            .answer(PendingKind::Confirm, "c1", true, armed())
-            .unwrap();
-        assert_eq!(
-            resolved,
-            Resolved {
-                kind: PendingKind::Confirm,
-                id: "c1".into(),
-                outcome: Outcome::Approved
-            }
-        );
-        assert_eq!(ticket.answer.try_recv(), Ok(true));
-        assert_eq!(pending.len(), 0);
-        assert_eq!(
-            pending.answer(PendingKind::Confirm, "c1", true, armed()),
-            Err(AnswerError::Unknown),
-            "a question is answered once"
-        );
-    }
-
-    #[test]
-    fn unknown_ids_and_kinds_are_not_found() {
-        let pending = PendingRequests::default();
-        let _ticket = pending.add_confirm("c1", "t1").unwrap();
-        assert_eq!(
-            pending.answer(PendingKind::Confirm, "c2", true, armed()),
-            Err(AnswerError::Unknown)
-        );
-        assert_eq!(
-            pending.answer(PendingKind::Control, "c1", true, armed()),
-            Err(AnswerError::Unknown)
-        );
-        assert_eq!(pending.len(), 1);
-    }
-
-    #[test]
-    fn a_denial_and_a_closed_waiter_are_reported() {
-        let pending = PendingRequests::default();
-        let mut control = pending.add_control("t1");
-        assert_eq!(control.id, "rc1");
-        let denied = pending
-            .answer(PendingKind::Control, &control.id, false, Instant::now())
-            .unwrap();
-        assert_eq!(denied.outcome, Outcome::Denied, "a denial needs no arming");
-        assert_eq!(control.answer.try_recv(), Ok(false));
-
-        let ticket = pending.add_confirm("c9", "t1").unwrap();
-        drop(ticket);
-        assert_eq!(
-            pending.answer(PendingKind::Confirm, "c9", true, armed()),
-            Err(AnswerError::Ended(Resolved {
-                kind: PendingKind::Confirm,
-                id: "c9".into(),
-                outcome: Outcome::Dismissed
-            }))
-        );
-    }
-
-    #[test]
-    fn approvals_wait_for_the_arming_delay() {
-        let pending = PendingRequests::default();
-        let mut confirm = pending.add_confirm("c1", "t1").unwrap();
-        assert_eq!(
-            pending.answer(PendingKind::Confirm, "c1", true, Instant::now()),
-            Err(AnswerError::TooSoon),
-            "an instant approval is refused"
-        );
-        assert_eq!(pending.len(), 1, "the question stays open");
-        assert!(confirm.answer.try_recv().is_err(), "nothing was sent yet");
-        pending
-            .answer(PendingKind::Confirm, "c1", true, armed())
-            .unwrap();
-        assert_eq!(confirm.answer.try_recv(), Ok(true));
-
-        let control = pending.add_control("t1");
-        assert_eq!(
-            pending.answer(PendingKind::Control, &control.id, true, Instant::now()),
-            Err(AnswerError::TooSoon)
-        );
-
-        let added = Instant::now();
-        let _shown = pending.add_confirm("c2", "t1").unwrap();
-        std::thread::sleep(ARMING_DELAY / 2);
-        pending.mark_shown(PendingKind::Confirm, "c2");
-        let armed_since_added = added + ARMING_DELAY + Duration::from_millis(20);
-        assert_eq!(
-            pending.answer(PendingKind::Confirm, "c2", true, armed_since_added),
-            Err(AnswerError::TooSoon),
-            "the delay counts from when the question was revealed, not added"
-        );
-    }
-
-    #[test]
-    fn dismissals_follow_the_hosts_notification() {
-        let pending = PendingRequests::default();
-        let _a = pending.add_confirm("c1", "t1").unwrap();
-        let _b = pending.add_confirm("c2", "t1").unwrap();
-        let _c = pending.add_control("t1");
-        let _d = pending.add_control("t2");
-
-        let by_id: Dismissal =
-            serde_json::from_value(json!({"kind": "confirm", "task_id": "t1", "confirm_id": "c2"}))
-                .unwrap();
-        let resolved = pending.dismiss(&by_id);
-        assert_eq!(resolved.len(), 1);
-        assert_eq!(resolved[0].id, "c2");
-        assert_eq!(resolved[0].outcome, Outcome::Dismissed);
-
-        let controls: Dismissal =
-            serde_json::from_value(json!({"kind": "control", "task_id": "t1"})).unwrap();
-        let resolved = pending.dismiss(&controls);
-        assert_eq!(
-            resolved.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
-            vec!["rc3"]
-        );
-        assert_eq!(pending.dismiss(&controls), Vec::new(), "already gone");
-        assert_eq!(pending.len(), 2, "c1 and rc4 stay");
-    }
-
-    #[test]
-    fn a_repeated_pending_confirm_id_is_refused_and_the_first_stays() {
-        let pending = PendingRequests::default();
-        let mut first = pending.add_confirm("c1", "t1").unwrap();
-        assert_eq!(pending.add_confirm("c1", "t1").err(), Some(DuplicateId));
-        assert_eq!(pending.len(), 1);
-        pending
-            .answer(PendingKind::Confirm, "c1", true, armed())
-            .unwrap();
-        assert_eq!(
-            first.answer.try_recv(),
-            Ok(true),
-            "the click answers the first"
-        );
-        assert!(
-            pending.add_confirm("c1", "t1").is_ok(),
-            "an id is free again once its question ended"
-        );
-    }
-
-    #[test]
-    fn forgetting_only_removes_the_same_question() {
-        let pending = PendingRequests::default();
-        let third = pending.add_confirm("c3", "t1").unwrap();
-        assert_eq!(
-            pending.forget(PendingKind::Confirm, "c3", third.seq),
-            Some(Resolved {
-                kind: PendingKind::Confirm,
-                id: "c3".into(),
-                outcome: Outcome::Dismissed
-            })
-        );
-        assert_eq!(pending.forget(PendingKind::Confirm, "c3", third.seq), None);
-        let _fourth = pending.add_confirm("c3", "t1").unwrap();
-        assert_eq!(
-            pending.forget(PendingKind::Confirm, "c3", third.seq),
-            None,
-            "an older waiter never removes a newer question with the same id"
-        );
-        assert_eq!(pending.len(), 1);
-    }
-
-    #[test]
-    fn resolutions_serialize_like_the_contract() {
-        let resolved = Resolved {
-            kind: PendingKind::Control,
-            id: "rc1".into(),
-            outcome: Outcome::Approved,
-        };
-        assert_eq!(
-            serde_json::to_value(resolved).unwrap(),
-            json!({"kind": "control", "id": "rc1", "outcome": "approved"})
-        );
-    }
-}
+mod tests;

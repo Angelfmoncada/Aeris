@@ -130,6 +130,7 @@ interface SelectFieldProps<T extends string> {
   hint?: string | undefined;
   error?: string | null | undefined;
   disabled?: boolean;
+  onBlur?: () => void;
 }
 
 export function SelectField<T extends string>({
@@ -140,6 +141,7 @@ export function SelectField<T extends string>({
   hint,
   error,
   disabled,
+  onBlur,
 }: SelectFieldProps<T>) {
   const id = useId();
   return (
@@ -154,6 +156,7 @@ export function SelectField<T extends string>({
           const chosen = options.find((option) => option.value === event.target.value);
           if (chosen) onChange(chosen.value);
         }}
+        onBlur={onBlur}
       >
         {options.map((option) => (
           <option key={option.value} value={option.value} disabled={option.disabled}>

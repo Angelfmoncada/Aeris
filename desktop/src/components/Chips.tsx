@@ -2,9 +2,9 @@ import type { Platform, RiskLevel, TaskStateName, TaskStepStatus } from "../brid
 import { useI18n } from "../i18n";
 import { keycapsOf } from "../lib/keycaps";
 
-type Tone = "neutral" | "accent" | "info" | "warning" | "danger" | "success";
+export type Tone = "neutral" | "accent" | "info" | "warning" | "danger" | "success";
 
-function Chip({ tone, children }: { tone: Tone; children: string }) {
+export function Chip({ tone, children }: { tone: Tone; children: string }) {
   return <span className={`ae-chip ae-chip--${tone}`}>{children}</span>;
 }
 

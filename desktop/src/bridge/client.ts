@@ -1,13 +1,16 @@
 import { BridgeFailure, toBridgeFailure } from "./errors";
 import {
   parseAppInfo,
+  parseAudioDevices,
   parseConfirmRequest,
   parseControlRequest,
   parseDesktopConfig,
   parseHostStatus,
   parseHotkeyFailures,
   parseNotification,
+  parseOsPermissions,
   parseOverlayCommand,
+  parsePendingQuestions,
   parseResolution,
   parseWarning,
   isRecord,
@@ -15,14 +18,19 @@ import {
 import { isAllowedMethod, type EngineMethod, type EngineParams, type EngineResult } from "./methods";
 import {
   EVENTS,
+  OS_PERMISSION_KINDS,
   type AppInfo,
+  type AudioDevices,
   type ConfirmRequest,
   type ControlRequest,
   type DesktopConfig,
   type DesktopConfigPatch,
   type HostStatus,
   type Notification,
+  type OsPermissionKind,
+  type OsPermissions,
   type OverlayCommand,
+  type PendingQuestion,
   type Resolution,
   type SetDesktopConfigResult,
   type Warning,
@@ -48,6 +56,16 @@ export interface Bridge {
   setConsent(screen: boolean, microphone: boolean): Promise<HostStatus>;
   getDesktopConfig(): Promise<DesktopConfig>;
   setDesktopConfig(patch: DesktopConfigPatch): Promise<SetDesktopConfigResult>;
+  /** Microphones and speakers the host can use right now (§3.2). */
+  audioDevices(): Promise<AudioDevices>;
+  /** macOS privacy permissions; null outside macOS (§3.1). */
+  osPermissions(): Promise<OsPermissions | null>;
+  /** Shows the system prompt for one permission and returns the status after asking. */
+  requestOsPermission(kind: OsPermissionKind): Promise<OsPermissions>;
+  /** Opens the System Settings pane of one permission. */
+  openOsPrivacySettings(kind: OsPermissionKind): Promise<void>;
+  /** Confirmations and Control requests still waiting for an answer, oldest first. */
+  pendingQuestions(): Promise<PendingQuestion[]>;
   appInfo(): Promise<AppInfo>;
   showWindow(label: WindowLabel): Promise<void>;
   hideWindow(label: WindowLabel): Promise<void>;
@@ -95,6 +113,20 @@ export function createBridge(transport: Transport): Bridge {
     return status;
   }
 
+  function permissionsFrom(value: unknown): OsPermissions {
+    const permissions = parseOsPermissions(value);
+    if (!permissions) throw invalid("permission status");
+    return permissions;
+  }
+
+  // Defense in depth: the shell maps each kind to a fixed System Settings pane.
+  function permissionArgs(kind: OsPermissionKind): { kind: OsPermissionKind } {
+    if (!OS_PERMISSION_KINDS.includes(kind)) {
+      throw new BridgeFailure({ code: "invalid_params", message: `unknown permission ${String(kind)}` });
+    }
+    return { kind };
+  }
+
   return {
     async engineCall<M extends EngineMethod>(method: M, params: EngineParams<M>): Promise<EngineResult<M>> {
       // Defense in depth: the shell enforces the same allowlist.
@@ -122,6 +154,26 @@ export function createBridge(transport: Transport): Bridge {
       const config = isRecord(result) ? parseDesktopConfig(result.config) : null;
       if (!config || !isRecord(result)) throw invalid("desktop configuration");
       return { config, hotkey_failures: parseHotkeyFailures(result.hotkey_failures) };
+    },
+    async audioDevices() {
+      const devices = parseAudioDevices(await call("audio_devices"));
+      if (!devices) throw invalid("audio device list");
+      return devices;
+    },
+    async osPermissions() {
+      const value = await call("os_permissions");
+      return value === null || value === undefined ? null : permissionsFrom(value);
+    },
+    async requestOsPermission(kind) {
+      return permissionsFrom(await call("request_os_permission", permissionArgs(kind)));
+    },
+    async openOsPrivacySettings(kind) {
+      await call("open_os_privacy_settings", permissionArgs(kind));
+    },
+    async pendingQuestions() {
+      const questions = parsePendingQuestions(await call("pending_questions"));
+      if (!questions) throw invalid("list of pending questions");
+      return questions;
     },
     async appInfo() {
       const info = parseAppInfo(await call("app_info"));

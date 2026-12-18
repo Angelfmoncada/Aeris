@@ -35,7 +35,7 @@ export function ConfirmDialog({ pending, queued, onReply, onDismiss, compact = f
   const armed = useArmed(ARM_DELAY_MS);
   const [busy, setBusy] = useState(false);
   const now = useNow(250);
-  const deadline = pending.receivedAt + params.timeout_s * 1000;
+  const deadline = pending.deadline ?? pending.receivedAt + params.timeout_s * 1000;
   const remaining = Math.max(0, Math.ceil((deadline - now) / 1000));
   const expired = remaining === 0;
   const strict = STRICT_RISKS.includes(params.risk);
@@ -92,6 +92,7 @@ export function ConfirmDialog({ pending, queued, onReply, onDismiss, compact = f
       <p className={expired ? "ae-gate__timer ae-gate__timer--expired" : "ae-gate__timer tabular"}>
         {expired ? t("confirm.expired") : t("confirm.countdown", { seconds: remaining })}
       </p>
+      {!expired && pending.timeUncertain ? <p className="ae-gate__note">{t("confirm.timeUncertain")}</p> : null}
       {!expired ? <p className="ae-gate__note">{t("confirm.enterNote")}</p> : null}
       <div className="ae-gate__actions">
         {expired ? (

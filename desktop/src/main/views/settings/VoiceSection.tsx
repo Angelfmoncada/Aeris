@@ -3,6 +3,7 @@ import type { SettingsDoc, SettingsSection, SttProvider, TtsProvider } from "../
 import { Button } from "../../../components/Button";
 import { Checkbox, SelectField, SwitchField, TextField } from "../../../components/Form";
 import { useI18n } from "../../../i18n";
+import { AudioDeviceSettings } from "./AudioDevices";
 import { EngineGate, SaveBar, useDraft, useEngineSettings, type Draft } from "./EngineSettings";
 import { anyOutOfRange, DraftNumber, Group, LanguageSelect } from "./fields";
 import { MAX_LENGTHS, RANGES } from "./model";
@@ -157,6 +158,12 @@ function VoiceForm({ doc }: { doc: SettingsDoc }) {
   );
 }
 
+/** Devices come from the host and work without the engine; the rest are engine settings. */
 export function VoiceSection() {
-  return <EngineGate>{(doc) => <VoiceForm doc={doc} />}</EngineGate>;
+  return (
+    <>
+      <AudioDeviceSettings />
+      <EngineGate>{(doc) => <VoiceForm doc={doc} />}</EngineGate>
+    </>
+  );
 }

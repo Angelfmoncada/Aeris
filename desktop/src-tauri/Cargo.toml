@@ -36,5 +36,9 @@ tauri-plugin-single-instance = "2.5.5"
 # System UI language for "auto" (tray/menu bar labels) without unsafe code in the shell.
 sys-locale = "0.3.2"
 
+[target.'cfg(target_os = "macos")'.dependencies]
+# The macOS desktop adapter the host drives, and the privacy permission checks and prompts.
+aeris-platform-macos.workspace = true
+
 [lints]
 workspace = true

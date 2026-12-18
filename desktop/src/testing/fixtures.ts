@@ -2,7 +2,14 @@
  * Builders for unit tests only (never imported by the application). Each returns a valid
  * protocol value that a test can adjust with overrides.
  */
-import type { HostStatus, TaskStep, TaskSummary, UiConfirmParams } from "../bridge/types";
+import {
+  DEFAULT_HOTKEYS,
+  type DesktopConfig,
+  type HostStatus,
+  type TaskStep,
+  type TaskSummary,
+  type UiConfirmParams,
+} from "../bridge/types";
 
 export function task(overrides: Partial<TaskSummary> & Pick<TaskSummary, "task_id">): TaskSummary {
   return {
@@ -27,6 +34,20 @@ export function hostStatus(overrides: Partial<HostStatus> = {}): HostStatus {
     capture_active: false,
     mic_active: false,
     input_monitor_armed: true,
+    ...overrides,
+  };
+}
+
+export function desktopConfig(overrides: Partial<DesktopConfig> = {}): DesktopConfig {
+  return {
+    theme: "system",
+    language: "es",
+    onboarding_done: true,
+    default_mode: "background",
+    hotkeys: { ...DEFAULT_HOTKEYS },
+    capture_target: { kind: "auto" },
+    microphone: null,
+    speaker: null,
     ...overrides,
   };
 }

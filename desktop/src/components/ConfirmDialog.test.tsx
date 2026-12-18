@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RiskLevel } from "../bridge/types";
 import { es } from "../i18n/es";
+import type { PendingConfirm } from "../state/dialogs";
 import { confirmParams } from "../testing/fixtures";
 import { ARM_DELAY_MS, ConfirmDialog } from "./ConfirmDialog";
 
@@ -95,5 +96,39 @@ describe("ConfirmDialog", () => {
     fireEvent.click(screen.getByRole("button", { name: es["common.close"] }));
     expect(onDismiss).toHaveBeenCalledWith("c1");
     expect(onReply).not.toHaveBeenCalled();
+  });
+});
+
+describe("ConfirmDialog after a reload", () => {
+  const countdown = (seconds: number) => es["confirm.countdown"].replace("{seconds}", String(seconds));
+
+  function renderRestored(pending: Partial<PendingConfirm>) {
+    render(
+      <ConfirmDialog
+        pending={{ params: confirmParams({ confirm_id: "c1", timeout_s: 30 }), receivedAt: Date.now(), ...pending }}
+        queued={0}
+        onReply={vi.fn()}
+        onDismiss={vi.fn()}
+      />,
+    );
+  }
+
+  it("counts down to the deadline the shell gave, not the full timeout", () => {
+    renderRestored({ deadline: Date.now() + 5_000 });
+    expect(screen.getByText(countdown(5))).toBeTruthy();
+    expect(screen.queryByText(es["confirm.timeUncertain"])).toBeNull();
+    advance(5_100);
+    expect(screen.getByText(es["confirm.expired"])).toBeTruthy();
+  });
+
+  it("says the time left may be shorter when the shell did not give it", () => {
+    renderRestored({ timeUncertain: true });
+    expect(screen.getByText(countdown(30))).toBeTruthy();
+    expect(screen.getByText(es["confirm.timeUncertain"])).toBeTruthy();
+  });
+
+  it("says nothing about the time of a live request", () => {
+    renderRestored({});
+    expect(screen.queryByText(es["confirm.timeUncertain"])).toBeNull();
   });
 });
