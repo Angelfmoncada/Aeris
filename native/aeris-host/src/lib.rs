@@ -11,6 +11,7 @@ mod events;
 mod executor;
 mod handle;
 mod link;
+mod owner;
 mod perception;
 mod shared;
 mod sidecar;
@@ -61,6 +62,7 @@ pub fn start_with_desktop(
     let runtime = tokio::runtime::Handle::try_current().map_err(|_| {
         HostError::Internal("the Aeris host must be started inside a Tokio runtime".into())
     })?;
+    let ownership = owner::Ownership::claim(&desktop);
     let core = Arc::new(shared::Core::new(
         desktop,
         ui,
@@ -87,6 +89,7 @@ pub fn start_with_desktop(
     ));
     Ok(HostHandle {
         core,
+        ownership,
         shutdown: shutdown_tx,
         restart,
         supervisor: Some(supervisor),

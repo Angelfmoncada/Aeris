@@ -1,6 +1,7 @@
 //! Engine lifecycle: start the sidecar (or attach), connect, serve the link, and recover with
 //! backoff when the engine stops. Everything the engine asked for ends when the link ends.
 
+use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -134,6 +135,22 @@ async fn connect(
     Ok((peer, reader))
 }
 
+/// Wait for `work` unless shutdown comes first (None). Dropping `work` then also kills an engine
+/// process that is still starting: its child is `kill_on_drop`.
+async fn unless_shutdown<T>(
+    shutdown: &mut watch::Receiver<bool>,
+    work: impl Future<Output = T>,
+) -> Option<T> {
+    if *shutdown.borrow() {
+        return None;
+    }
+    tokio::select! {
+        out = work => Some(out),
+        // A dropped sender means the handle is gone: that is a shutdown too.
+        _ = shutdown.changed() => None,
+    }
+}
+
 /// Sleep unless shutdown or a restart request comes first. Returns false on shutdown.
 async fn wait(control: &mut Control, delay: Option<Duration>) -> bool {
     let restart = Arc::clone(&control.restart);
@@ -201,7 +218,11 @@ async fn attached(
     token: &str,
     control: &mut Control,
 ) -> Result<Ended, HostError> {
-    let (peer, reader) = connect(core, port, token).await?;
+    let Some(connected) = unless_shutdown(&mut control.shutdown, connect(core, port, token)).await
+    else {
+        return Ok(Ended::Shutdown);
+    };
+    let (peer, reader) = connected?;
     Ok(serve(core, peer, reader, &mut control.shutdown).await)
 }
 
@@ -211,7 +232,11 @@ async fn spawned(
     control: &mut Control,
 ) -> Result<Ended, HostError> {
     let token = sidecar::new_token()?;
-    let mut process = Sidecar::spawn(&config.engine, config.data_dir.as_deref(), &token).await?;
+    let starting = Sidecar::spawn(&config.engine, config.data_dir.as_deref(), &token);
+    let Some(started) = unless_shutdown(&mut control.shutdown, starting).await else {
+        return Ok(Ended::Shutdown);
+    };
+    let mut process = started?;
     core.with(|s| s.policy.add_own_pid(process.ready.pid));
     let port = process.ready.port;
     let mut result = Err(HostError::EngineUnavailable(
@@ -225,7 +250,13 @@ async fn spawned(
             }
             core.set_engine(EngineState::Reconnecting, None, None);
         }
-        match connect(core, port, &token).await {
+        let Some(connected) =
+            unless_shutdown(&mut control.shutdown, connect(core, port, &token)).await
+        else {
+            process.stop().await;
+            return Ok(Ended::Shutdown);
+        };
+        match connected {
             Ok((peer, reader)) => {
                 let ended = serve(core, peer, reader, &mut control.shutdown).await;
                 if matches!(ended, Ended::Shutdown) {

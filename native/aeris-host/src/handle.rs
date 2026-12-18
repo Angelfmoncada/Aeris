@@ -14,6 +14,7 @@ use tokio::task::JoinHandle;
 
 use crate::api::{CaptureTarget, HostError, HostStatus, HotkeyFailure, HotkeyMap};
 use crate::events;
+use crate::owner::Ownership;
 use crate::shared::Core;
 use crate::voice;
 
@@ -56,6 +57,8 @@ pub(crate) fn apply_settings(core: &Core, settings: &Value) {
 
 pub struct HostHandle {
     pub(crate) core: Arc<Core>,
+    /// Whether this host may clear its registrations on the adapter when it stops.
+    pub(crate) ownership: Ownership,
     pub(crate) shutdown: watch::Sender<bool>,
     pub(crate) restart: Arc<Notify>,
     pub(crate) supervisor: Option<JoinHandle<()>>,
@@ -198,7 +201,9 @@ impl HostHandle {
         self.core.status()
     }
 
-    /// Stop the engine and release everything the host holds.
+    /// Stop the engine and release everything the host holds, including what it registered on
+    /// the desktop adapter (event sink, hotkeys, input monitor), unless a newer host took the
+    /// same adapter over in the meantime.
     pub async fn shutdown(mut self) {
         self.core.speaker.cut(None);
         voice::abort(&self.core).await;
@@ -210,10 +215,17 @@ impl HostHandle {
         {
             tracing::warn!("the engine supervisor did not stop in time");
         }
+        let owner = self.ownership.release();
         let desktop = Arc::clone(&self.core.desktop);
         let _ = tokio::task::spawn_blocking(move || {
-            let _ = desktop.arm_input_monitor(false);
-            desktop.stop_speaking();
+            if owner {
+                // The shell may hand this adapter to the next host: nothing of this one stays.
+                desktop.set_event_sink(Arc::new(|_| {}));
+                let _ = desktop.register_hotkeys(&[]);
+                let _ = desktop.arm_input_monitor(false);
+                desktop.stop_speaking();
+            }
+            // Never leave a key or button held, whoever owns the adapter now.
             desktop.release_all();
         })
         .await;

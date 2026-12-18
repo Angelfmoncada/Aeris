@@ -208,6 +208,8 @@ pub struct FakeDesktop {
     pub log: Mutex<Vec<String>>,
     pub armed: AtomicBool,
     pub sink: Mutex<Option<EventSink>>,
+    /// The hotkey ids registered now (each registration replaces the earlier set).
+    pub hotkeys: Mutex<Vec<u32>>,
     pub cursor: Mutex<Point>,
     pub held: Mutex<Vec<String>>,
     pub mic: FakeMic,
@@ -383,6 +385,7 @@ impl Desktop for FakeDesktop {
         for (id, combo) in hotkeys {
             self.record(format!("hotkey {id} {combo}"));
         }
+        *self.hotkeys.lock().unwrap() = hotkeys.iter().map(|(id, _)| *id).collect();
         Vec::new()
     }
     fn arm_input_monitor(&self, armed: bool) -> aeris_platform::desktop::Result<()> {
